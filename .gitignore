@@ -39,3 +39,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Local test browsers, reports and screenshots
+/.cache/
+/test-results/
+/playwright-report/
+/.artifacts/
