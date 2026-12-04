@@ -6,7 +6,8 @@ import { useDemo } from "@/components/demo";
 import { Receipt } from "@/components/receipt";
 import { PageHeading } from "@/components/shell";
 import { budgetSummary, cashGap } from "@/domain/finance";
-import { CURRENCIES, fxMoney } from "@/domain/destinations";
+import { money, moneyParts, useUnit } from "@/components/unit";
+import { CURRENCIES } from "@/domain/destinations";
 import { localTime, rate, twd } from "@/domain/format";
 import type { Transaction } from "@/domain/types";
 
@@ -30,11 +31,13 @@ function describe(t: Transaction, fxm: (amount: number) => string, name: string)
 
 export default function WalletPage() {
   const { state, busy, act } = useDemo();
+  const unit = useUnit();
   if (!state) return null;
   const { wallet, mission } = state;
   const budget = budgetSummary(mission ?? { budgetTwdMinor: null, spentTwdMinor: 0 }, wallet, state.market.spotSellE5);
   const receipt = state.transactions.findLast(item => item.kind === "exchange");
-  const cur = CURRENCIES[wallet.currency], fxm = fxMoney(wallet.currency);
+  const cur = CURRENCIES[wallet.currency], fxm = money(unit, wallet.currency, state.market.spotSellE5);
+  const [cashPrefix, cashDigits] = moneyParts(unit, wallet.currency, state.market.spotSellE5)(wallet.cash);
   const samples = state.transactions.filter(item => item.kind === "sample").length;
   return <>
     <PageHeading art="skyline" eyebrow="EVERY CURRENCY. ONE CLEAR PICTURE." title="錢包" />
@@ -44,7 +47,7 @@ export default function WalletPage() {
         <div className="currency-footer"><span>TWD</span><span>含預備金 NT${twd(wallet.reserveTwdMinor)}</span></div>
       </div>
       <div className="currency-card jpy-card"><div className="panel-top"><span className="currency-tag">{wallet.currency}</span><span className="soft-pill">現鈔</span></div>
-        <span className="currency-name">{cur.name}錢包 <small>{wallet.currency}</small></span><div className="wallet-number"><span>{cur.symbol}</span>{fxm(wallet.cash).slice(cur.symbol.length)}</div>
+        <span className="currency-name">{cur.name}錢包 <small>{wallet.currency}</small></span><div className="wallet-number"><span>{cashPrefix}</span>{cashDigits}</div>
         <div className="currency-footer"><span>{wallet.currency} · 現金</span><span>{!mission ? "" : cashGap(mission, wallet) ? `還差 ${fxm(cashGap(mission, wallet))}` : <><CircleCheck size={14} />夠用</>}</span></div>
       </div>
     </div>

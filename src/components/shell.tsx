@@ -7,7 +7,9 @@ import { Aperture, ArrowLeftRight, Compass, House, LifeBuoy, LoaderCircle, Menu,
 import { asOfLabel, rate } from "@/domain/format";
 import { SOURCES } from "@/domain/sources";
 import type { Market } from "@/domain/types";
+import { CURRENCIES } from "@/domain/destinations";
 import { DemoProvider, useDemo } from "./demo";
+import { setUnit, useUnit } from "./unit";
 
 // Grouped by when the traveller needs each page: before leaving, then during the trip.
 const navigation = [
@@ -48,10 +50,13 @@ export const rateNote = (market: Market) => ({
 })[market.source];
 
 function RateBar({ market }: { market: Market }) {
+  const unit = useUnit();
   const source = market.source === "taifex" ? SOURCES.taifex : SOURCES.bot;
   return <div className={`rate-bar ${market.source === "bot" ? "" : "fallback"}`} role="status">
     <strong>{market.currency} {market.online ? rate(market.spotSellE5) : `現鈔 ${rate(market.cashSellE5)}`}</strong>{market.online && <span>現鈔 {rate(market.cashSellE5)}</span>}<span>{rateNote(market)}</span>
-    <a className="text-link" href={source.url} target="_blank" rel="noreferrer">來源</a></div>;
+    <a className="text-link" href={source.url} target="_blank" rel="noreferrer">來源</a>
+    <span className="unit-switch" role="group" aria-label="金額顯示幣別">{([["fx", CURRENCIES[market.currency].name], ["twd", "台幣"]] as const).map(([value, label]) =>
+      <button key={value} type="button" aria-pressed={unit === value} onClick={() => setUnit(value)}>{label}</button>)}</span></div>;
 }
 
 function Shell({ children, logo }: { children: React.ReactNode; logo: string | null }) {
