@@ -1,5 +1,6 @@
-﻿import type { Metadata } from "next";
-import { DashboardShell } from "@/components/dashboard-shell";
+import type { Metadata } from "next";
+import { DashboardShell } from "@/components/shell";
+import { bankLogo } from "@/server/brand";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -8,5 +9,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
-  return <html lang="zh-Hant"><body><DashboardShell>{children}</DashboardShell></body></html>;
+  return <html lang="zh-Hant"><body><DashboardShell logo={bankLogo()}>{children}</DashboardShell></body></html>;
 }

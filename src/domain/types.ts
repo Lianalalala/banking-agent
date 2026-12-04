@@ -1,258 +1,112 @@
-import type { BankingJourney, ExchangeDelivery, MissionCommand } from "./mission-types.ts";
+import { z } from "zod";
+import { missionDays } from "./finance.ts";
 
-export type Currency = "TWD" | "JPY";
-export type TaskStatus =
-  | "detecting"
-  | "comparing"
-  | "awaiting_authorization"
-  | "authorized"
-  | "executing"
-  | "completed"
-  | "rejected"
-  | "monitoring"
-  | "superseded";
+// TWD is stored in cents (minor); JPY in whole yen. Rates are TWD/JPY × 100,000 (E5).
+const base = z.object({ runId: z.uuid(), version: z.int().positive(), idempotencyKey: z.uuid() });
+const relation = z.enum(["self", "spouse", "child", "parent", "other"]);
+// "premium" cards add whole-trip accident cover (death and disability only) on top of the in-transit cover.
+const cardTier = z.enum(["standard", "premium"]);
+const profileSchema = z.object({
+  country: z.enum(["JP", "other"]),
+  destination: z.string().trim().min(1).max(60),
+  departureDate: z.iso.date(),
+  returnDate: z.iso.date(),
+  travelers: z.array(z.string().trim().min(1).max(30)).min(1).max(8),
+  budgetTwdMinor: z.int().min(1).max(100_000_000).nullable(),
+}).refine(p => missionDays(p) >= 1 && missionDays(p) <= 30, "旅程需為 1–30 天");
 
+export const commandSchema = z.discriminatedUnion("action", [
+  base.extend({ action: z.enum(["reset", "receive-transaction", "decline-intent", "reject"]) }),
+  base.extend({ action: z.literal("create-mission"), profile: profileSchema }),
+  // Who travels and whose ticket went on the card decides who the card's complimentary insurance covers.
+  base.extend({ action: z.literal("confirm-travelers"), cardTier, travelers: z.array(z.object({ relation, ticketOnCard: z.boolean() })).min(1).max(8) }),
+  // The client states exactly whom it covers and for how much; the server refuses if either differs from its own figures.
+  base.extend({ action: z.literal("fill-insurance"), travelers: z.array(z.int().min(0).max(7)).min(1).max(8), premiumTwdMinor: z.int().positive() }),
+  base.extend({ action: z.literal("resolve-insurance"), traveler: z.int().min(0).max(7), how: z.enum(["external", "waived"]) }),
+  base.extend({ action: z.literal("configure-security"), limitTwdMinor: z.int().min(100_000).max(10_000_000) }),
+  base.extend({ action: z.literal("authorize"), quoteId: z.enum(["A", "B"]), amountJpy: z.int().positive() }),
+  base.extend({ action: z.literal("withdraw-cash"), amountJpy: z.int().positive(), feeTwdMinor: z.int().nonnegative() }),
+  base.extend({ action: z.literal("purchase"), title: z.string().trim().min(1).max(60), amountJpy: z.int().min(1).max(10_000_000),
+    method: z.enum(["cash", "card"]), cashNeedId: z.string().nullable() }),
+]);
+
+export type Command = z.infer<typeof commandSchema>;
+export type MissionProfile = z.infer<typeof profileSchema>;
 export type PaymentMethod = "cash" | "card";
-export type PurchaseAllocation = "extra" | "planned";
-export type ScenarioId = "baseline" | "extra-shopping" | "itinerary-change" | "authorization-rejected" | "spontaneous";
-export type PlanningMode = "planned" | "spontaneous";
-export type DayOrigin = "shinjuku" | "asakusa" | "tokyo-station";
-export type DayDuration = "half-day" | "full-day";
-export type DayActivity = "neighborhood" | "food-markets" | "day-trip";
+export type Relation = z.infer<typeof relation>;
+export type CardTier = z.infer<typeof cardTier>;
+// What the UI sends; the provider adds runId, version and a fresh idempotency key.
+export type Action = Command extends infer C ? C extends Command ? Omit<C, "runId" | "version" | "idempotencyKey"> & { idempotencyKey?: string } : never : never;
 
-export interface DayPreferences {
-  origin: DayOrigin;
-  duration: DayDuration;
-  activity: DayActivity;
-}
+export interface CashNeed { id: string; day: number; label: string; jpy: number; settledJpy: number }
 
-export interface DayEstimate {
-  costLowJpy: number;
-  costHighJpy: number;
-  cashLowJpy: number;
-  cashHighJpy: number;
-  parts: { label: string; lowJpy: number; highJpy: number }[];
-}
-
-export interface DayPlan {
-  preferences: DayPreferences;
-  estimate: DayEstimate;
-  consumedJpy: number;
-}
-
-export interface CashNeed {
-  id: string;
-  day: number;
-  label: string;
-  jpy: number;
-  settledJpy: number;
-}
-
-// TWD is stored in cents; JPY in whole yen. Rates are TWD/JPY × 1,000.
 export interface Wallet {
   twdMinor: number;
-  // Legacy jpy is the simulated physical cash wallet, never an FX bank account.
-  jpy: number;
-  jpyAccount?: number;
+  jpy: number; // physical cash
+  jpyAccount: number; // FX account, not cash
   reserveTwdMinor: number;
 }
 
-export interface Trip {
-  travelersCount?: number;
-  cardSecurity?: { overseasEnabled: boolean; limitTwdMinor: number };
-  fxDelivery?: ExchangeDelivery;
-  fxSupported?: boolean;
-  destination: string;
-  day: number;
-  totalDays: number;
-  budgetTwdMinor: number | null;
+export interface Mission extends MissionProfile {
+  id: string;
   spentTwdMinor: number;
   cashNeeds: CashNeed[];
-  planningMode: PlanningMode;
-  dayPlan: DayPlan | null;
-  savedCashNeeds: CashNeed[] | null;
+  protection: { confirmedAt: string | null; cardTier: CardTier; travelers: { relation: Relation; ticketOnCard: boolean; waived: boolean }[] };
+  security: { overseasEnabled: boolean; limitTwdMinor: number };
 }
 
-export interface ExchangeQuote {
+// Bank selling rates for JPY. "bot" is the live board, "taifex" a daily reference plus the board spread, "snapshot" a dated copy.
+export interface Market {
+  spotSellE5: number;
+  cashSellE5: number;
+  source: "bot" | "taifex" | "snapshot";
+  asOf: string;
+}
+
+// A: buy online into the FX account at the spot rate, pay the cash-out spread when withdrawing notes.
+// B: buy notes directly (FX ATM or counter) at the cash rate, no fee.
+export interface Quote {
   id: "A" | "B";
-  label: string;
-  rateMilli: number;
-  feeTwdMinor: number;
+  basis: string;
+  delivery: "account" | "cash";
+  rateE5: number;
   amountJpy: number;
-  principalTwdMinor: number;
-  totalTwdMinor: number;
-  version: number;
+  principalTwdMinor: number; // debited when authorised
+  cashOutFeeTwdMinor: number; // charged later, only if the yen is withdrawn as notes
+  totalTwdMinor: number; // what it costs in the end to hold the notes
 }
 
-export interface AgentEvent {
-  status: TaskStatus;
-  title: string;
-  detail: string;
-  at: string;
-}
-
-export interface AgentTask {
-  delivery?: ExchangeDelivery;
-  accountJpyAtAnalysis?: number;
+export interface Task {
   id: string;
-  status: TaskStatus;
-  version: number;
+  status: "awaiting_authorization" | "completed" | "rejected" | "monitoring";
+  trigger: string;
+  requiredJpy: number;
+  heldJpy: number;
   gapJpy: number;
-  quotes: ExchangeQuote[];
+  quotes: Quote[];
   recommendedQuoteId: "A" | "B";
   expiresAt: string;
-  events: AgentEvent[];
-  trigger: string;
-  walletJpyAtAnalysis: number;
-  cashNeedsSnapshot: CashNeed[];
+  events: { title: string; detail: string; at: string }[];
 }
 
-export interface PurchaseTransaction {
-  missionId?: string;
-  id: string;
-  kind: "purchase";
-  simulated: true;
-  title: string;
-  at: string;
-  amountJpy: number;
-  method: PaymentMethod;
-  allocation: PurchaseAllocation;
-  cashNeedId: string | null;
-  spentTwdMinor: number;
-  feeTwdMinor: number;
-  estimatedRewardTwdMinor: number;
-  command: PurchaseCommand;
-}
-
-export interface TravelEvent {
-  id: string;
-  kind: "purchase" | "itinerary" | "day-plan";
-  title: string;
-  detail: string;
-  at: string;
-  gapBeforeJpy: number;
-  gapAfterJpy: number;
-  command: PurchaseCommand | ItineraryCommand | ConfigureDayCommand;
-}
-
-export interface ExpenseTransaction {
-  missionId?: string;
-  id: string;
-  kind: "expense";
-  title: string;
-  spentTwdMinor: number;
-  at: string;
-}
-
-export interface CashTransferTransaction {
-  id: string;
-  kind: "cash-transfer";
-  simulated: true;
-  missionId: string;
-  amountJpy: number;
-  feeTwdMinor: 0;
-  title: string;
-  at: string;
-}
-
-export interface ExchangeReceipt {
-  delivery?: ExchangeDelivery;
-  missionId?: string;
-  id: string;
-  kind: "exchange";
-  simulated: true;
-  source?: "interactive" | "scenario";
-  taskId: string;
-  quoteId: "A" | "B";
-  version: number;
-  currency: "JPY";
-  amountJpy: number;
-  principalTwdMinor: number;
-  feeTwdMinor: number;
-  totalTwdMinor: number;
-  rateMilli: number;
-  at: string;
-}
+export type Receipt = Omit<Quote, "id"> & { kind: "exchange"; id: string; quoteId: "A" | "B"; at: string };
+export type Transaction = Receipt
+  // onCard marks a purchase seen on the bank's credit card. Today it is simulated; a card feed would supply the same records.
+  | { kind: "expense"; id: string; title: string; spentTwdMinor: number; onCard: boolean; at: string }
+  | { kind: "insurance"; id: string; title: string; source: "hnic" | "external"; travelers: number[]; spentTwdMinor: number; at: string }
+  | { kind: "cash-transfer"; id: string; title: string; amountJpy: number; feeTwdMinor: number; at: string }
+  | { kind: "purchase"; id: string; title: string; amountJpy: number; method: PaymentMethod; planned: boolean;
+      spentTwdMinor: number; estimatedRewardTwdMinor: number; at: string };
 
 export interface DemoState {
-  bankingJourney: BankingJourney;
   runId: string;
   version: number;
-  mode: "mock";
-  scenarioId: ScenarioId;
-  trip: Trip;
+  market: Market;
+  ticket: { id: string; merchant: string; amountMinor: number; hint: string } | null;
+  intent: "idle" | "pending" | "declined" | "confirmed";
+  mission: Mission | null;
   wallet: Wallet;
-  task: AgentTask;
-  transactions: (ExpenseTransaction | ExchangeReceipt | PurchaseTransaction | CashTransferTransaction)[];
-  receipt: ExchangeReceipt | null;
-  taskHistory: AgentTask[];
-  travelEvents: TravelEvent[];
+  task: Task | null;
+  transactions: Transaction[];
+  operations: Command[];
 }
-
-export interface AuthorizeCommand {
-  delivery?: ExchangeDelivery;
-  action: "authorize";
-  taskId: string;
-  version: number;
-  quoteId: "A" | "B";
-  amountJpy: number;
-  currency: "JPY";
-  consent: true;
-  idempotencyKey: string;
-}
-
-export interface RejectCommand {
-  action: "reject";
-  taskId: string;
-  version: number;
-}
-
-export interface ResetCommand {
-  action: "reset";
-  runId: string;
-  version: number;
-}
-
-export interface PurchaseCommand {
-  action: "purchase";
-  runId: string;
-  version: number;
-  idempotencyKey: string;
-  title: string;
-  amountJpy: number;
-  currency: "JPY";
-  method: PaymentMethod;
-  allocation: PurchaseAllocation;
-  cashNeedId: string | null;
-  consent: true;
-}
-
-export interface ItineraryCommand {
-  action: "add-itinerary";
-  runId: string;
-  version: number;
-  idempotencyKey: string;
-  eventId: "day4-excursion";
-  consent: true;
-}
-
-export interface ScenarioCommand {
-  action: "load-scenario";
-  runId: string;
-  version: number;
-  scenarioId: ScenarioId;
-  consent: true;
-}
-
-export interface ConfigureDayCommand {
-  action: "configure-day";
-  runId: string;
-  version: number;
-  idempotencyKey: string;
-  planningMode: PlanningMode;
-  preferences: DayPreferences | null;
-  budgetTwdMinor: number | null;
-  consent: true;
-}
-
-export type DemoCommand = AuthorizeCommand | RejectCommand | ResetCommand | PurchaseCommand | ItineraryCommand | ScenarioCommand | ConfigureDayCommand | MissionCommand;

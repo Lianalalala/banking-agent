@@ -1,0 +1,110 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { ArrowLeftRight, ArrowRight, BellRing, Check, CreditCard, PiggyBank, Plane, ShieldCheck } from "lucide-react";
+import { BudgetGauge } from "@/components/budget-gauge";
+import { useDemo } from "@/components/demo";
+import { PageHeading } from "@/components/shell";
+import { budgetSummary, dailyAllowance, missionDays } from "@/domain/finance";
+import { addDays, today, twd } from "@/domain/format";
+import { financialPassport, fixedCostTwdMinor } from "@/domain/mission";
+import { DAILY_SPEND_JPY, DEFAULT_NIGHTS } from "@/domain/sources";
+import type { DemoState, Mission } from "@/domain/types";
+
+const STEPS = ["刷機票", "出發前準備", "旅途中"];
+const TASKS: Record<string, { label: string; href: string; cta: string; icon: React.ReactNode }> = {
+  Exchange: { label: "換匯", href: "/autopilot", cta: "去換匯", icon: <ArrowLeftRight size={19} /> },
+  Protection: { label: "保障", href: "/plan#protection", cta: "檢查保障缺口", icon: <ShieldCheck size={19} /> },
+  Security: { label: "海外刷卡", href: "/plan#security", cta: "啟用海外刷卡", icon: <CreditCard size={19} /> },
+  Budget: { label: "預算", href: "/plan#budget", cta: "調整預算", icon: <PiggyBank size={19} /> },
+};
+
+// One step: confirm it is a trip and fill in the few facts a card transaction cannot tell.
+function MissionForm({ state }: { state: DemoState }) {
+  const { busy, act } = useDemo();
+  const fixedTwdMinor = fixedCostTwdMinor(state);
+  const [form, setForm] = useState(() => {
+    // Prefilled from survey averages: a ticket is typically bought weeks ahead, for a stay of about six nights.
+    const departureDate = addDays(today(), 21);
+    const typicalTwdMinor = DAILY_SPEND_JPY * (DEFAULT_NIGHTS + 1) * state.market.spotSellE5 / 1000;
+    return { country: "JP", destination: "東京，日本", departureDate, returnDate: addDays(departureDate, DEFAULT_NIGHTS), travelers: "我",
+      budget: String(Math.ceil((fixedTwdMinor + typicalTwdMinor) / 100_000) * 1000) };
+  });
+  const field = (name: keyof typeof form) => ({ value: form[name], disabled: busy,
+    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [name]: event.target.value }) });
+  const travelers = form.travelers.split(/[,，、]/).map(name => name.trim()).filter(Boolean);
+  const days = missionDays(form);
+  const budgetTwdMinor = /^\d+$/.test(form.budget.trim()) ? Number(form.budget) * 100 : null;
+  function create(event: React.FormEvent) {
+    event.preventDefault();
+    void act({ action: "create-mission", profile: { country: form.country as Mission["country"], destination: form.destination,
+      departureDate: form.departureDate, returnDate: form.returnDate, travelers, budgetTwdMinor } });
+  }
+  return <form className="panel mission-form" onSubmit={create} aria-label="確認旅程資訊">
+    <h2>要去旅行嗎？確認一下，計畫馬上好。</h2>
+    <div className="mission-fields">
+      <label>國家<select {...field("country")}><option value="JP">日本</option><option value="other">其他（暫無外幣估算）</option></select></label>
+      <label>城市<input required maxLength={60} {...field("destination")} /></label>
+      <label>出發<input type="date" required {...field("departureDate")} /></label>
+      <label>返程<input type="date" required min={form.departureDate} {...field("returnDate")} /></label>
+      <label>同行者（逗號分隔，最多 8 位）<input required {...field("travelers")} /></label>
+      <label>總預算 NT$（含機票，可留空）<input type="number" min={fixedTwdMinor / 100} max="1000000" {...field("budget")} /></label>
+    </div>
+    {budgetTwdMinor !== null && budgetTwdMinor >= fixedTwdMinor && days >= 1 && days <= 30 && travelers.length > 0 &&
+      <BudgetGauge budgetTwdMinor={budgetTwdMinor} fixedTwdMinor={fixedTwdMinor} days={days} people={travelers.length} rateE5={state.market.spotSellE5} />}
+    <div className="mission-actions"><button className="button primary" disabled={busy} type="submit">建立旅行計畫 <ArrowRight size={16} /></button>
+      <button className="button secondary" disabled={busy} type="button" onClick={() => void act({ action: "decline-intent" })}>不是旅行</button></div>
+  </form>;
+}
+
+// Where the traveller is in the journey, the single next thing to do, and the two phases side by side.
+function Overview({ state, m }: { state: DemoState; m: Mission }) {
+  const { tasks, score } = financialPassport(state);
+  const ordered = Object.keys(TASKS).map(id => tasks.find(task => task.id === id)!);
+  const next = ordered.find(task => task.status === "needs_confirmation");
+  const allowance = dailyAllowance(m, state.wallet, state.market.spotSellE5, today());
+  const budget = budgetSummary(m, state.wallet, state.market.spotSellE5);
+  const spentPercent = m.budgetTwdMinor ? Math.min(100, Math.round(m.spentTwdMinor / m.budgetTwdMinor * 100)) : null;
+  return <>
+    <div className="next-step"><div><span className="eyebrow">下一步</span>
+      <h2>{next ? `${TASKS[next.id].label}：${next.detail}` : "出發前的準備都完成了。"}</h2></div>
+      <Link className="button" href={next ? TASKS[next.id].href : "/money-lens"}>{next ? TASKS[next.id].cta : "消費前先評估"} <ArrowRight size={16} /></Link></div>
+    <div className="phase-grid">
+      <section className="panel" aria-labelledby="before-title"><div className="panel-top"><h2 id="before-title" className="section-label">出發前準備</h2><span className="soft-pill">{score} / 100</span></div>
+        <div className="prep-steps">{ordered.map(task => <Link key={task.id} href={TASKS[task.id].href} className={task.status}>
+          <i>{task.status === "completed" ? <Check size={19} /> : TASKS[task.id].icon}</i>{TASKS[task.id].label}
+          <small>{task.status === "completed" ? "已完成" : task.status === "pending" ? "待估算" : "待處理"}</small></Link>)}</div>
+      </section>
+      <section className="panel" aria-labelledby="during-title"><div className="panel-top"><h2 id="during-title" className="section-label">旅途中，避免超支</h2><span className="soft-pill">{allowance.daysLeft} 天</span></div>
+        <div className="spend-summary">
+          {spentPercent !== null && <div className="donut" style={{ "--value": spentPercent } as React.CSSProperties} role="img" aria-label={`預算已用 ${spentPercent}%`}><span>{spentPercent}%</span></div>}
+          <dl><dt>{budget.remainingTwdMinor === null ? "可用資金" : "還能花"}</dt><dd>NT${twd(allowance.leftTwdMinor)}</dd><dt>平均每天</dt><dd>NT${twd(allowance.perDayTwdMinor)}</dd></dl></div>
+        <div className="phase-actions"><Link className="button secondary" href="/money-lens">消費前先評估</Link><Link className="button secondary" href="/wallet">看錢包</Link></div>
+      </section>
+    </div>
+  </>;
+}
+
+export default function HomePage() {
+  const { state, busy, act } = useDemo();
+  if (!state) return null;
+  const { ticket, mission } = state;
+  const daysAway = mission && Math.round((Date.parse(mission.departureDate) - Date.parse(today())) / 86_400_000);
+  const step = !mission ? 0 : daysAway! > 0 ? 1 : 2;
+  return <div className="mission-dashboard">
+    <PageHeading art="fuji" eyebrow="TravelFlow AI"
+      title={!mission ? "從一筆交易，陪你出發。" : daysAway! > 0 ? `${mission.destination}，還有 ${daysAway} 天出發。` : `${mission.destination}，旅途愉快。`} />
+    <ol className="journey-steps" aria-label="旅程階段">{STEPS.map((label, index) =>
+      <li key={label} className={index < step ? "done" : index === step ? "current" : ""} aria-current={index === step ? "step" : undefined}>
+        <span>{index < step ? <Check size={13} /> : index + 1}</span>{label}</li>)}</ol>
+    {!mission && <div className="transaction-entry"><span className="transaction-entry-icon"><BellRing size={23} /></span>
+      <div><h2>{ticket ? `偵測到機票消費 · ${ticket.merchant} NT$${twd(ticket.amountMinor)}` : "用華南卡買機票的那一刻，旅行的金融計畫就準備好。"}</h2>
+        {ticket && <p>華南信用卡 · 已完成，不會再扣款</p>}</div>
+      {!ticket && <button className="button primary" disabled={busy} onClick={() => void act({ action: "receive-transaction" })}><Plane size={17} />模擬刷卡買機票</button>}
+    </div>}
+    {state.intent === "pending" && <MissionForm state={state} />}
+    {state.intent === "declined" && <div className="mission-declined" role="status"><ShieldCheck size={22} /><div><strong>好的，這次不建立旅行計畫。</strong><p>沒有執行任何換匯、支付或設定。</p></div></div>}
+    {mission && <Overview state={state} m={mission} />}
+  </div>;
+}
