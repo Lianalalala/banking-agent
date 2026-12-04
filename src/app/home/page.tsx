@@ -6,6 +6,7 @@ import { ArrowLeftRight, ArrowRight, BellRing, Check, CreditCard, PiggyBank, Shi
 import { BudgetGauge } from "@/components/budget-gauge";
 import { useDemo } from "@/components/demo";
 import { PageHeading } from "@/components/shell";
+import { CURRENCIES, DESTINATIONS, type Country } from "@/domain/destinations";
 import { budgetSummary, dailyAllowance, missionDays } from "@/domain/finance";
 import { addDays, today, twd } from "@/domain/format";
 import { financialPassport, fixedCostTwdMinor } from "@/domain/mission";
@@ -28,30 +29,37 @@ function MissionForm({ state }: { state: DemoState }) {
     // Prefilled from survey averages: a ticket is typically bought weeks ahead, for a stay of about six nights.
     const departureDate = addDays(today(), 21);
     const typicalTwdMinor = DAILY_SPEND_JPY * (DEFAULT_NIGHTS + 1) * state.market.spotSellE5 / 1000;
-    return { country: "JP", destination: "東京，日本", departureDate, returnDate: addDays(departureDate, DEFAULT_NIGHTS), travelers: "我",
+    return { country: "JP" as Country, destination: "東京，日本", dailyCash: String(DESTINATIONS.JP.dailyCash), departureDate, returnDate: addDays(departureDate, DEFAULT_NIGHTS), travelers: "我",
       budget: String(Math.ceil((fixedTwdMinor + typicalTwdMinor) / 100_000) * 1000) };
   });
   const field = (name: keyof typeof form) => ({ value: form[name], disabled: busy,
     onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [name]: event.target.value }) });
+  // Choosing a country fills in a city and, where a statistic supports one, the daily cash estimate.
+  const pick = (country: Country) => setForm({ ...form, country, destination: `${DESTINATIONS[country].city}，${DESTINATIONS[country].name}`, dailyCash: String(DESTINATIONS[country].dailyCash ?? "") });
+  const place = DESTINATIONS[form.country], currency = CURRENCIES[place.currency];
   const travelers = form.travelers.split(/[,，、]/).map(name => name.trim()).filter(Boolean);
   const days = missionDays(form);
   const budgetTwdMinor = /^\d+$/.test(form.budget.trim()) ? Number(form.budget) * 100 : null;
   function create(event: React.FormEvent) {
     event.preventDefault();
-    void act({ action: "create-mission", profile: { country: form.country as Mission["country"], destination: form.destination,
+    void act({ action: "create-mission", profile: { country: form.country, destination: form.destination, dailyCash: /^\d+$/.test(form.dailyCash) && +form.dailyCash > 0 ? +form.dailyCash : null,
       departureDate: form.departureDate, returnDate: form.returnDate, travelers, budgetTwdMinor } });
   }
   return <form className="panel mission-form" onSubmit={create} aria-label="確認旅程資訊">
     <h2>要去旅行嗎？確認一下，計畫馬上好。</h2>
     <div className="mission-fields">
-      <label>國家<select {...field("country")}><option value="JP">日本</option><option value="other">其他（暫無外幣估算）</option></select></label>
+      <label>國家<select value={form.country} disabled={busy} onChange={event => pick(event.target.value as Country)}>
+        <option value="JP">日本</option><option value="KR">韓國</option>
+        <optgroup label="東南亞">{(Object.keys(DESTINATIONS) as Country[]).filter(code => code !== "JP" && code !== "KR").map(code => <option key={code} value={code}>{DESTINATIONS[code].name}</option>)}</optgroup></select></label>
       <label>城市<input required maxLength={60} {...field("destination")} /></label>
       <label>出發<input type="date" required {...field("departureDate")} /></label>
       <label>返程<input type="date" required min={form.departureDate} {...field("returnDate")} /></label>
       <label>同行者（逗號分隔，最多 8 位）<input required {...field("travelers")} /></label>
       <label>總預算 NT$（含機票，可留空）<input type="number" min={fixedTwdMinor / 100} max="1000000" {...field("budget")} /></label>
+      <label>每人每日現金 {currency.symbol}（{currency.name}，可留空）<input type="number" min="1" max="10000000" placeholder={place.dailyCash ? "" : "沒有統計可參考，請自行估算"} {...field("dailyCash")} /></label>
     </div>
-    {budgetTwdMinor !== null && budgetTwdMinor >= fixedTwdMinor && days >= 1 && days <= 30 && travelers.length > 0 &&
+    {place.note && <p className="panel-footnote">{place.note}</p>}
+    {form.country === "JP" && budgetTwdMinor !== null && budgetTwdMinor >= fixedTwdMinor && days >= 1 && days <= 30 && travelers.length > 0 &&
       <BudgetGauge budgetTwdMinor={budgetTwdMinor} fixedTwdMinor={fixedTwdMinor} days={days} people={travelers.length} rateE5={state.market.spotSellE5} />}
     <div className="mission-actions"><button className="button primary" disabled={busy} type="submit">建立旅行計畫 <ArrowRight size={16} /></button></div>
   </form>;

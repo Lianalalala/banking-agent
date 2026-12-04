@@ -237,3 +237,4 @@ details>summary.text-link { display:inline-block; margin-top:12px; cursor:pointe
   .purchase-button { position:static; } .wallet-receipt { max-width:560px; }
 }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; } }
+.currency-select { min-height:36px; padding:0 10px; border:1.5px solid #d9dcdf; border-radius:10px; background:white; font-size:14px; }

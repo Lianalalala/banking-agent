@@ -50,7 +50,7 @@ export const rateNote = (market: Market) => ({
 function RateBar({ market }: { market: Market }) {
   const source = market.source === "taifex" ? SOURCES.taifex : SOURCES.bot;
   return <div className={`rate-bar ${market.source === "bot" ? "" : "fallback"}`} role="status">
-    <strong>JPY {rate(market.spotSellE5)}</strong><span>現金 {rate(market.cashSellE5)}</span><span>{rateNote(market)}</span>
+    <strong>{market.currency} {market.online ? rate(market.spotSellE5) : `現鈔 ${rate(market.cashSellE5)}`}</strong>{market.online && <span>現鈔 {rate(market.cashSellE5)}</span>}<span>{rateNote(market)}</span>
     <a className="text-link" href={source.url} target="_blank" rel="noreferrer">來源</a></div>;
 }
 
