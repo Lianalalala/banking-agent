@@ -9,6 +9,7 @@ import { SOURCES } from "@/domain/sources";
 import type { Market } from "@/domain/types";
 import { CURRENCIES } from "@/domain/destinations";
 import { DemoProvider, useDemo } from "./demo";
+import { useAgentStatus } from "./trip-prompt";
 import { setUnit, useUnit } from "./unit";
 
 // Grouped by when the traveller needs each page: before leaving, then during the trip.
@@ -87,7 +88,7 @@ function Shell({ children, logo }: { children: React.ReactNode; logo: string | n
           {href === "/autopilot" && state?.task?.status === "awaiting_authorization" && <span className="nav-count">1</span>}
         </Link></div>)}</nav>
       <div className="sidebar-bottom"><div className="agent-mode"><span className="mode-icon"><Sparkles size={20} /></span>
-        <div><strong>Mock Agent</strong><small>模擬模式・未連接 AI 模型</small></div></div>
+        <AgentMode /></div>
         <button className="sidebar-reset" onClick={reset} disabled={busy}><RotateCcw size={17} />重置 Demo</button>
         <div className="sidebar-note"><ShieldCheck size={14} /><span>所有資料與交易皆為模擬</span></div></div>
     </aside>
@@ -103,6 +104,13 @@ function Shell({ children, logo }: { children: React.ReactNode; logo: string | n
 }
 
 // The cover page stands alone; every other page gets the menu and the shared state.
+// Shows whether the trip agent is backed by a Bedrock model or by the keyword rules.
+function AgentMode() {
+  const agent = useAgentStatus();
+  return agent?.connected ? <div><strong>AI Agent</strong><small>AWS Bedrock・{agent.region}</small></div>
+    : <div><strong>Mock Agent</strong><small>規則模式・未連接 AI 模型</small></div>;
+}
+
 export function DashboardShell({ children, logo }: { children: React.ReactNode; logo: string | null }) {
   const pathname = usePathname();
   return pathname === "/" ? children : <DemoProvider><Shell logo={logo}>{children}</Shell></DemoProvider>;

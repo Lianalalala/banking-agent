@@ -6,11 +6,14 @@ import { ArrowLeftRight, ArrowRight, BellRing, Check, CreditCard, PiggyBank, Shi
 import { BudgetGauge } from "@/components/budget-gauge";
 import { useDemo } from "@/components/demo";
 import { PageHeading } from "@/components/shell";
+import { TripAdvice } from "@/components/trip-advice";
+import { TripPrompt } from "@/components/trip-prompt";
 import { CURRENCIES, DESTINATIONS, type Country } from "@/domain/destinations";
 import { budgetSummary, dailyAllowance, missionDays } from "@/domain/finance";
 import { addDays, today, twd } from "@/domain/format";
 import { financialPassport, fixedCostTwdMinor } from "@/domain/mission";
 import { DAILY_SPEND_JPY, DEFAULT_NIGHTS } from "@/domain/sources";
+import type { TripDraft } from "@/domain/trip-draft";
 import type { DemoState, Mission } from "@/domain/types";
 
 const STEPS = ["刷機票", "出發前準備", "旅途中"];
@@ -32,8 +35,27 @@ function MissionForm({ state }: { state: DemoState }) {
     return { country: "JP" as Country, destination: "東京，日本", dailyCash: String(DESTINATIONS.JP.dailyCash), departureDate, returnDate: addDays(departureDate, DEFAULT_NIGHTS), travelers: "我",
       budget: String(Math.ceil((fixedTwdMinor + typicalTwdMinor) / 100_000) * 1000) };
   });
-  const field = (name: keyof typeof form) => ({ value: form[name], disabled: busy,
-    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [name]: event.target.value }) });
+  // Fields the agent just filled stay highlighted until the traveller edits them.
+  const [filled, setFilled] = useState<Set<string>>(new Set());
+  const field = (name: keyof typeof form) => ({ value: form[name], disabled: busy, className: filled.has(name) ? "ai-filled" : undefined,
+    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => { setForm({ ...form, [name]: event.target.value }); unmark(name); } });
+  const unmark = (name: string) => filled.has(name) && setFilled(new Set([...filled].filter(item => item !== name)));
+  // Merges what the agent understood into the form; returns which draft fields were used.
+  function applyDraft(draft: TripDraft) {
+    const next = { ...form }, used: string[] = [], marks = new Set<string>();
+    if (draft.country) { next.country = draft.country; next.dailyCash = String(DESTINATIONS[draft.country].dailyCash ?? ""); used.push("country"); marks.add("country"); }
+    if (draft.country || draft.city) { next.destination = `${draft.city ?? DESTINATIONS[next.country].city}，${DESTINATIONS[next.country].name}`; marks.add("destination"); if (draft.city) used.push("city"); }
+    if (draft.departureDate) {
+      const length = Math.round((Date.parse(next.returnDate) - Date.parse(next.departureDate)) / 86_400_000);
+      next.departureDate = draft.departureDate; next.returnDate = addDays(draft.departureDate, Math.max(length, 0)); used.push("departureDate"); marks.add("departureDate");
+    }
+    if (draft.returnDate && draft.returnDate >= next.departureDate) { next.returnDate = draft.returnDate; used.push("returnDate"); marks.add("returnDate"); }
+    if (draft.travelers) { next.travelers = draft.travelers.join("、"); used.push("travelers"); marks.add("travelers"); }
+    if (draft.budgetTwd) { next.budget = String(Math.max(draft.budgetTwd, Math.ceil(fixedTwdMinor / 100))); used.push("budgetTwd"); marks.add("budget"); }
+    if (draft.dailyCash) { next.dailyCash = String(draft.dailyCash); used.push("dailyCash"); marks.add("dailyCash"); }
+    setForm(next); setFilled(marks);
+    return used;
+  }
   // Choosing a country fills in a city and, where a statistic supports one, the daily cash estimate.
   const pick = (country: Country) => setForm({ ...form, country, destination: `${DESTINATIONS[country].city}，${DESTINATIONS[country].name}`, dailyCash: String(DESTINATIONS[country].dailyCash ?? "") });
   const place = DESTINATIONS[form.country], currency = CURRENCIES[place.currency];
@@ -47,8 +69,9 @@ function MissionForm({ state }: { state: DemoState }) {
   }
   return <form className="panel mission-form" onSubmit={create} aria-label="確認旅程資訊">
     <h2>要去旅行嗎？確認一下，計畫馬上好。</h2>
+    <TripPrompt disabled={busy} onDraft={applyDraft} />
     <div className="mission-fields">
-      <label>國家<select value={form.country} disabled={busy} onChange={event => pick(event.target.value as Country)}>
+      <label>國家<select value={form.country} disabled={busy} className={filled.has("country") ? "ai-filled" : undefined} onChange={event => { pick(event.target.value as Country); unmark("country"); }}>
         <option value="JP">日本</option><option value="KR">韓國</option>
         <optgroup label="東南亞">{(Object.keys(DESTINATIONS) as Country[]).filter(code => code !== "JP" && code !== "KR").map(code => <option key={code} value={code}>{DESTINATIONS[code].name}</option>)}</optgroup></select></label>
       <label>城市<input required maxLength={60} {...field("destination")} /></label>
@@ -77,6 +100,7 @@ function Overview({ state, m }: { state: DemoState; m: Mission }) {
     <div className="next-step"><div><span className="eyebrow">下一步</span>
       <h2>{next ? `${TASKS[next.id].label}：${next.detail}` : "出發前的準備都完成了。"}</h2></div>
       <Link className="button" href={next ? TASKS[next.id].href : "/money-lens"}>{next ? TASKS[next.id].cta : "消費前先評估"} <ArrowRight size={16} /></Link></div>
+    <TripAdvice missionId={m.id} />
     <div className="phase-grid">
       <section className="panel" aria-labelledby="before-title"><div className="panel-top"><h2 id="before-title" className="section-label">出發前準備</h2><span className="soft-pill">{score} / 100</span></div>
         <div className="prep-steps">{ordered.map(task => <Link key={task.id} href={TASKS[task.id].href} className={task.status}>
