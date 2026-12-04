@@ -20,7 +20,7 @@ export function createState(board: Board): DemoState {
     transactions: SAMPLES.map(([title, amountTwdMinor, daysAgo]) => (
       { kind: "sample" as const, id: `SAMPLE-${randomUUID()}`, title, amountTwdMinor, at: new Date(Date.now() - daysAgo * 86_400_000).toISOString() })),
     // Opening balances already reflect the paid flight ticket and the sample records. The ¥2,000 is left over from an earlier trip.
-    wallet: { twdMinor: 1_956_000, currency: "JPY", cash: 2_000, fxAccount: 0, reserveTwdMinor: 500_000 } };
+    wallet: { twdMinor: 5_956_000, currency: "JPY", cash: 2_000, fxAccount: 0, reserveTwdMinor: 500_000 } };
 }
 
 // Re-analyse funding after every event that changes needs or balances. Old quotes never carry over.

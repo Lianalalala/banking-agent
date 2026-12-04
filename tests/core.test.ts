@@ -56,7 +56,7 @@ test("integer money math: half-up cents, the two exchange routes, card fee and r
 test("the demo opens on the detected ticket without debiting; nothing financial runs before the trip is confirmed, and only once", () => {
   const state = createState();
   assert.deepEqual([state.ticket.merchant, state.ticket.amountMinor, state.mission], ["Japan Airlines", 1_280_000, null]);
-  assert.deepEqual(state.wallet, { twdMinor: 1_956_000, currency: "JPY", cash: 2_000, fxAccount: 0, reserveTwdMinor: 500_000 });
+  assert.deepEqual(state.wallet, { twdMinor: 5_956_000, currency: "JPY", cash: 2_000, fxAccount: 0, reserveTwdMinor: 500_000 });
   for (const action of [{ action: "authorize", quoteId: "A", amountFx: 10_000 }, { action: "purchase", title: "x", amountFx: 100, method: "cash", cashNeedId: null }])
     rejects(state, { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), ...action });
   send(state, { action: "create-mission", profile });
@@ -83,7 +83,7 @@ test("sample card records can be removed one by one or all at once, and never to
 test("mission counts the ticket once and prepares quotes without moving money", () => {
   const state = missionState();
   assert.equal(state.mission!.spentTwdMinor, 1_280_000);
-  assert.equal(state.wallet.twdMinor, 1_956_000);
+  assert.equal(state.wallet.twdMinor, 5_956_000);
   assert.equal(state.task!.status, "awaiting_authorization");
   assert.equal(state.task!.gapFx, DAILY_CASH_JPY * 5 - 2_000); // 5 days, one traveller, ¥2,000 already in hand
   assert.deepEqual(state.task!.quotes.map(quote => quote.totalTwdMinor), [417_000, 416_250]);
@@ -95,12 +95,12 @@ test("mission counts the ticket once and prepares quotes without moving money", 
 
 test("authorizing A funds the FX account once; the exchange is not an expense and the reserve is untouched", () => {
   const state = authorizeA(missionState());
-  assert.deepEqual(state.wallet, { twdMinor: 1_549_000, currency: "JPY", cash: 2_000, fxAccount: 18_500, reserveTwdMinor: 500_000 });
+  assert.deepEqual(state.wallet, { twdMinor: 5_549_000, currency: "JPY", cash: 2_000, fxAccount: 18_500, reserveTwdMinor: 500_000 });
   assert.equal(state.mission!.spentTwdMinor, 1_280_000);
   assert.equal(budgetSummary(state.mission!, state.wallet, M.spotSellE5).remainingTwdMinor, 1_720_000);
   // B hands the notes out directly: nothing in the FX account, nothing left to withdraw.
   const cash = send(missionState(), { action: "authorize", quoteId: "B", amountFx: 18_500 });
-  assert.deepEqual(cash.wallet, { twdMinor: 1_539_750, currency: "JPY", cash: 20_500, fxAccount: 0, reserveTwdMinor: 500_000 });
+  assert.deepEqual(cash.wallet, { twdMinor: 5_539_750, currency: "JPY", cash: 20_500, fxAccount: 0, reserveTwdMinor: 500_000 });
   assert.equal(cash.mission!.spentTwdMinor, 1_280_000);
   assert.equal(cashGap(cash.mission!, cash.wallet), 0);
   assert.equal(state.task!.status, "completed");
@@ -136,7 +136,7 @@ test("withdrawal moves account yen to cash and charges the spread, bounded by ba
   apply(state, withdraw, B);
   assert.equal(state.wallet.cash, 20_500);
   assert.equal(state.wallet.fxAccount, 0);
-  assert.equal(state.wallet.twdMinor, 1_539_000);
+  assert.equal(state.wallet.twdMinor, 5_539_000);
   assert.equal(state.mission!.spentTwdMinor, 1_290_000); // ticket + the NT$100 spread
   assert.equal(cashGap(state.mission!, state.wallet), 0);
 });
@@ -184,13 +184,13 @@ test("another destination runs in its own currency: Korea is notes only, Cambodi
   const state = missionState({ country: "KR", destination: "首爾，韓國", dailyCash: 60_000 });
   assert.deepEqual([state.mission!.currency, state.market.currency, state.market.online], ["KRW", "KRW", false]);
   // Yen left from an earlier trip is no use in Korea.
-  assert.deepEqual(state.wallet, { twdMinor: 1_956_000, currency: "KRW", cash: 0, fxAccount: 0, reserveTwdMinor: 500_000 });
+  assert.deepEqual(state.wallet, { twdMinor: 5_956_000, currency: "KRW", cash: 0, fxAccount: 0, reserveTwdMinor: 500_000 });
   assert.equal(state.task!.gapFx, 300_000); // ₩60,000 × 5 days
   assert.deepEqual(state.task!.quotes.map(quote => [quote.id, quote.basis, quote.totalTwdMinor]), [["B", "臨櫃買現鈔 · 現鈔匯率", 810_000]]);
   assert.equal(state.task!.recommendedQuoteId, "B");
   rejects(state, { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), action: "authorize", quoteId: "A", amountFx: 300_000 });
   send(state, { action: "authorize", quoteId: "B", amountFx: 300_000 });
-  assert.deepEqual([state.wallet.cash, state.wallet.twdMinor, cashGap(state.mission!, state.wallet)], [300_000, 1_146_000, 0]);
+  assert.deepEqual([state.wallet.cash, state.wallet.twdMinor, cashGap(state.mission!, state.wallet)], [300_000, 5_146_000, 0]);
   // A yen move on the board does not disturb a won trip.
   const version = state.version;
   syncMarket(state, board(20_000, 20_500));

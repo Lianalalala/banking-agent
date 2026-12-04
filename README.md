@@ -4,7 +4,7 @@ Event-driven Travel Banking Agent：2026 臺大 × 華南金融科技黑客松 M
 
 **Your journey begins with a transaction. 從第一筆旅遊交易開始，銀行就已經準備好陪你出發。**
 
-匯率取自臺灣銀行牌告並定時更新，天數與金額估算依日本官方統計（見「數據來源」）。帳戶、交易與換匯動作均為模擬；MockAIProvider 使用程式規則，未呼叫真實 AI 模型、AWS 或銀行交易 API。
+匯率取自臺灣銀行牌告並定時更新，天數與金額估算依日本官方統計（見「數據來源」）。帳戶、交易與換匯動作均為模擬。建立旅行計畫時，旅客可用一句話描述行程，由 AWS Bedrock 上的模型解讀並填入表單（未設定或連不上時改用關鍵字規則）；其餘判斷仍為程式規則，未呼叫銀行交易 API。
 
 ## 展示流程
 
@@ -69,6 +69,20 @@ npm ci
 npm run dev
 ```
 
+## 串接 AWS Bedrock（旅行描述 → 填表）
+
+在專案根目錄建立 `.env.local`（已被 `.gitignore` 排除，請勿提交）：
+
+```bash
+AWS_REGION=us-west-2
+BEDROCK_MODEL_ID=<Bedrock 跨區域推論 ID，例如 us.anthropic.claude-haiku-...>
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+AWS_SESSION_TOKEN=...
+```
+
+金鑰從 Workshop Studio 的「Get AWS CLI credentials」複製，為臨時金鑰，過期後重新複製並重啟 `npm run dev`。`GET /api/trip-draft` 可確認是否已連上；左側選單的 Agent 狀態也會顯示。模型以 Converse API 的 tool use 回傳欄位，伺服器再以 `sanitizeDraft` 過濾不合法的值；呼叫失敗時退回 `ruleDraft` 關鍵字規則。可選 `BEDROCK_TIMEOUT_MS`（預設 15000）。
+
 ## 模組
 
 ```text
@@ -77,6 +91,8 @@ src/domain/sources.ts   官方統計數值、出處與由此推導的估算
 src/domain/finance.ts   整數金額換算、報價、預算、支付比較
 src/domain/destinations.ts  13 個目的地、9 種幣別、牌告快照與幣別格式
 src/domain/mission.ts   Mock 意圖辨識、保障覺察、Passport 推導
+src/domain/trip-draft.ts  旅行描述的欄位過濾、關鍵字規則與提示範例
+src/server/trip-agent.ts  AWS Bedrock Converse 呼叫（tool use），失敗時退回規則
 src/server/banking.ts   指令處理：驗證、授權、模擬入帳、重新分析
 src/server/rates.ts     匯率抓取、解析與快取（lru-cache）
 src/server/session.ts   Session 儲存（lru-cache，8 小時、最多 250 個）
@@ -123,7 +139,7 @@ npm run build
 
 - Session 存於單一 Node.js 程序記憶體，伺服器重啟即消失，僅適用本機展示。
 - 沒有登入或真實身分驗證，不是正式金融交易授權機制。
-- 未串接 AWS Bedrock、真實支付或銀行交易服務。
+- 只有「用一句話描述旅行 → 填表」使用 AWS Bedrock 模型；未串接真實支付或銀行交易服務。
 - 臺灣銀行網站對部分網路環境的程式請求會回傳驗證頁，此時自動改用備援來源；介面上的匯率列會標示目前使用哪個來源。
 - 外幣金額只收整數，新加坡幣、馬來幣、美元無法輸入角分。
 - 各幣別能否線上結購，是以臺銀牌告有沒有即期匯率判斷；華南實際開辦的外幣存款幣別、各分行現鈔庫存，以及外幣 ATM 提供的幣別（程式設為日圓、美元）需向華南確認。
