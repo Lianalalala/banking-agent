@@ -1,5 +1,5 @@
-﻿import type { Metadata } from "next";
-import { DashboardShell } from "@/components/dashboard-shell";
+import type { Metadata } from "next";
+import { DashboardShell } from "@/components/shell";
 import "./globals.css";
 
 export const metadata: Metadata = {

@@ -1,104 +1,62 @@
-import type { ExchangeQuote, Trip, Wallet } from "./types.ts";
-import type { FxMarket } from "./mission-types.ts";
+import type { Mission, PaymentMethod, Quote, Wallet } from "./types.ts";
 
-export function assertInteger(value: number, name: string, minimum = 0): void {
-  if (!Number.isSafeInteger(value) || value < minimum) {
-    throw new Error(`${name} 必須是大於等於 ${minimum} 的安全整數`);
-  }
+// Entirely fictional demo terms, unrelated to any bank, card offer or live rate.
+export const TERMS = { rateMilli: 220, cardFeeBps: 150, rewardBps: 100, dailyCashJpy: 2_400, ticketTwdMinor: 1_280_000 } as const;
+const QUOTES = { A: { rateMilli: 220, feeTwdMinor: 3_000 }, B: { rateMilli: 225, feeTwdMinor: 0 } } as const;
+
+export const missionDays = (p: { departureDate: string; returnDate: string }) =>
+  Math.round((Date.parse(p.returnDate) - Date.parse(p.departureDate)) / 86_400_000) + 1;
+
+// Integer inputs; rounds half up to one TWD cent.
+export const jpyToTwdMinor = (jpy: number, rateMilli: number = TERMS.rateMilli) => Math.round(jpy * rateMilli / 10);
+
+export function createQuote(id: "A" | "B", amountJpy: number): Quote {
+  const principalTwdMinor = jpyToTwdMinor(amountJpy, QUOTES[id].rateMilli);
+  return { id, ...QUOTES[id], amountJpy, principalTwdMinor, totalTwdMinor: principalTwdMinor + QUOTES[id].feeTwdMinor };
 }
 
-export function jpyToTwdMinor(jpy: number, rateMilli: number): number {
-  assertInteger(jpy, "日圓金額");
-  assertInteger(rateMilli, "匯率", 1);
-  const product = jpy * rateMilli;
-  assertInteger(product, "換算金額");
-  // Half up to one TWD cent, without binary floating-point money arithmetic.
-  return Math.floor(product / 10) + (product % 10 >= 5 ? 1 : 0);
+export const requiredJpy = (m: Mission) => m.cashNeeds.reduce((sum, need) => sum + need.jpy - need.settledJpy, 0);
+// Physical cash still missing for the known needs.
+export const cashGap = (m: Mission, w: Wallet) => Math.max(0, requiredJpy(m) - w.jpy);
+// Yen still to be exchanged; the FX account counts as prepared currency, not as cash.
+export const fundingGap = (m: Mission, w: Wallet) => Math.max(0, cashGap(m, w) - w.jpyAccount);
+
+export function budgetSummary(m: Pick<Mission, "budgetTwdMinor" | "spentTwdMinor">, w: Wallet) {
+  const remainingTwdMinor = m.budgetTwdMinor === null ? null : m.budgetTwdMinor - m.spentTwdMinor;
+  const liquidTwdMinor = Math.max(0, w.twdMinor - w.reserveTwdMinor);
+  const availableFundsTwdMinor = liquidTwdMinor + jpyToTwdMinor(w.jpy + w.jpyAccount);
+  const spendableTwdMinor = remainingTwdMinor === null ? null : Math.max(0, remainingTwdMinor - w.reserveTwdMinor);
+  return { remainingTwdMinor, spendableTwdMinor, liquidTwdMinor, availableFundsTwdMinor,
+    spendingLimitTwdMinor: spendableTwdMinor ?? availableFundsTwdMinor };
 }
 
-export function createQuote(
-  id: "A" | "B",
-  amountJpy: number,
-  version: number,
-  market?: FxMarket,
-): ExchangeQuote {
-  assertInteger(amountJpy, "換匯金額", 1);
-  assertInteger(version, "方案版本", 1);
-  const rateMilli = id === "A" ? market?.aRateMilli ?? 220 : market?.bRateMilli ?? 225;
-  const feeTwdMinor = id === "A" ? 3_000 : 0;
-  const principalTwdMinor = jpyToTwdMinor(amountJpy, rateMilli);
-  const totalTwdMinor = principalTwdMinor + feeTwdMinor;
-  assertInteger(totalTwdMinor, "總成本");
-  return {
-    id,
-    label: `模擬方案 ${id}`,
-    rateMilli,
-    feeTwdMinor,
-    amountJpy,
-    principalTwdMinor,
-    totalTwdMinor,
-    version,
-  };
+export function paymentCost(amountJpy: number, method: PaymentMethod) {
+  const principalTwdMinor = jpyToTwdMinor(amountJpy);
+  const bps = (rate: number) => method === "card" ? Math.round(principalTwdMinor * rate / 10_000) : 0;
+  const feeTwdMinor = bps(TERMS.cardFeeBps);
+  const estimatedRewardTwdMinor = bps(TERMS.rewardBps);
+  return { feeTwdMinor, estimatedRewardTwdMinor, chargedTwdMinor: principalTwdMinor + feeTwdMinor,
+    estimatedNetTwdMinor: principalTwdMinor + feeTwdMinor - estimatedRewardTwdMinor };
 }
 
-export function remainingCashNeeds(trip: Trip): number {
-  const required = trip.cashNeeds.reduce((total, need) => {
-    assertInteger(need.jpy, "現金需求");
-    assertInteger(need.settledJpy, "已支應需求");
-    return total + (need.day >= trip.day ? Math.max(0, need.jpy - need.settledJpy) : 0);
-  }, 0);
-  assertInteger(required, "現金需求合計");
-  return required;
-}
-
-export function cashGap(trip: Trip, wallet: Wallet): number {
-  assertInteger(wallet.jpy, "日圓餘額");
-  return Math.max(0, remainingCashNeeds(trip) - wallet.jpy);
-}
-
-// Funding an FX account prepares currency, but does not produce physical cash.
-export function fundingGap(trip: Trip, wallet: Wallet): number {
-  if (trip.fxSupported === false) return 0;
-  const account = trip.fxDelivery === "jpy-account" ? wallet.jpyAccount ?? 0 : 0;
-  assertInteger(account, "日圓外幣帳戶");
-  return Math.max(0, cashGap(trip, wallet) - account);
-}
-
-export function dailyAllowance(trip: Trip, wallet: Wallet) {
-  const remainingDays = Math.max(1, trip.totalDays - trip.day + 1);
-  const { spendableTwdMinor } = budgetSummary(trip, wallet);
-  const dayCash = trip.cashNeeds.find(need => need.id === `spontaneous-day-${trip.day}`);
-  const dayCashRemaining = dayCash ? Math.max(0, dayCash.jpy - dayCash.settledJpy) : 0;
-  const nonCashEstimate = trip.dayPlan ? Math.max(0, trip.dayPlan.estimate.costHighJpy - trip.dayPlan.consumedJpy - dayCashRemaining) : 0;
-  const committedTwdMinor = jpyToTwdMinor(remainingCashNeeds(trip) + nonCashEstimate, 220);
-  const discretionaryTwdMinor = spendableTwdMinor === null ? null : Math.max(0, spendableTwdMinor - committedTwdMinor);
-  return {
-    remainingDays, committedTwdMinor, discretionaryTwdMinor,
-    dailyTwdMinor: discretionaryTwdMinor === null ? null : Math.floor(discretionaryTwdMinor / remainingDays),
-    needsExceedBudget: spendableTwdMinor !== null && committedTwdMinor > spendableTwdMinor,
-  };
-}
-
-export function budgetSummary(trip: Trip, wallet: Wallet) {
-  const remainingTwdMinor = trip.budgetTwdMinor === null ? null : trip.budgetTwdMinor - trip.spentTwdMinor;
-  const liquidTwdMinor = Math.max(0, wallet.twdMinor - wallet.reserveTwdMinor);
-  const availableFundsTwdMinor = liquidTwdMinor + jpyToTwdMinor(wallet.jpy + (wallet.jpyAccount ?? 0), 220);
-  const spendableTwdMinor = remainingTwdMinor === null ? null : Math.max(0, remainingTwdMinor - wallet.reserveTwdMinor);
-  return {
-    remainingTwdMinor, spendableTwdMinor, liquidTwdMinor, availableFundsTwdMinor,
-    spendingLimitTwdMinor: spendableTwdMinor ?? availableFundsTwdMinor,
-  };
-}
-
-export function previewPurchase(jpy: number, trip: Trip, wallet: Wallet) {
-  assertInteger(jpy, "商品價格", 1);
-  const twdMinor = jpyToTwdMinor(jpy, 220);
-  const { spendableTwdMinor } = budgetSummary(trip, wallet);
-  return {
-    twdMinor,
-    spendableAfterTwdMinor: spendableTwdMinor === null ? null : spendableTwdMinor - twdMinor,
-    sharePercent: spendableTwdMinor !== null && spendableTwdMinor > 0 ? twdMinor / spendableTwdMinor * 100 : null,
-    exceedsBudget: spendableTwdMinor !== null && twdMinor > spendableTwdMinor,
-    enoughJpy: jpy <= wallet.jpy,
-  };
+// One rule set for both the Money Lens preview and the server-side posting check.
+export function comparePayments(amountJpy: number, m: Mission, w: Wallet, cashNeedId: string | null) {
+  const budget = budgetSummary(m, w);
+  const need = m.cashNeeds.find(item => item.id === cashNeedId);
+  const options = (["cash", "card"] as const).map(method => {
+    const cost = paymentCost(amountJpy, method);
+    const issue = cashNeedId !== null && (!need || amountJpy > need.jpy - need.settledJpy) ? "原定消費必須對應未支應的行程，且不能超過該行程剩餘金額。"
+      : cost.chargedTwdMinor > budget.spendingLimitTwdMinor ? `${m.budgetTwdMinor === null ? "可用資金" : "可消費預算"}不足，不能動用緊急預備金。`
+      : method === "cash" && w.jpy < amountJpy ? "日圓現金不足，請先換匯並領鈔，或改用其他支付方式。"
+      : method === "card" && budget.liquidTwdMinor < cost.chargedTwdMinor ? "可動用台幣不足，無法結算這筆卡片消費。"
+      : method === "card" && !(m.security.overseasEnabled && cost.chargedTwdMinor <= m.security.limitTwdMinor) ? "模擬海外交易尚未啟用，或金額超過已授權單筆限額。請先到 Journey 確認安全設定。"
+      : null;
+    // Cash still missing for the remaining plan after paying this way.
+    const gapAfterJpy = Math.max(0, requiredJpy(m) - (need ? amountJpy : 0) - (w.jpy - (method === "cash" ? amountJpy : 0)));
+    return { method, ...cost, issue, gapAfterJpy };
+  });
+  // Prefer preserving planned cash first, then compare estimated net costs.
+  const recommended = options.filter(option => !option.issue)
+    .sort((a, b) => a.gapAfterJpy - b.gapAfterJpy || a.estimatedNetTwdMinor - b.estimatedNetTwdMinor)[0];
+  return { options, recommendedMethod: recommended?.method ?? null };
 }
