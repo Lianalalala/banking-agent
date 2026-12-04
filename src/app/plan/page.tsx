@@ -7,7 +7,8 @@ import { BudgetGauge } from "@/components/budget-gauge";
 import { useDemo } from "@/components/demo";
 import { Protection } from "@/components/protection";
 import { NeedsMission, PageHeading, rateNote } from "@/components/shell";
-import { budgetSummary, missionDays, TERMS } from "@/domain/finance";
+import { CURRENCIES } from "@/domain/destinations";
+import { budgetSummary, FX, missionDays, TERMS } from "@/domain/finance";
 import { twd, yen } from "@/domain/format";
 import { financialPassport, fixedCostTwdMinor } from "@/domain/mission";
 import { today } from "@/domain/format";
@@ -46,7 +47,7 @@ function Passport({ state }: { state: DemoState }) {
 function Budget({ state, m }: { state: DemoState; m: Mission }) {
   const budget = budgetSummary(m, state.wallet, state.market.spotSellE5);
   return <section className="panel" id="budget" aria-labelledby="budget-title"><h2 id="budget-title" className="section-label">預算</h2>
-    {m.budgetTwdMinor !== null && <BudgetGauge budgetTwdMinor={m.budgetTwdMinor} fixedTwdMinor={fixedCostTwdMinor(state)}
+    {m.country === "JP" && m.budgetTwdMinor !== null && <BudgetGauge budgetTwdMinor={m.budgetTwdMinor} fixedTwdMinor={fixedCostTwdMinor(state)}
       days={missionDays(m)} people={m.travelers.length} rateE5={state.market.spotSellE5} />}
     <dl className="detail-list"><div><dt>總預算</dt><dd>{m.budgetTwdMinor === null ? "未設定" : `NT$${twd(m.budgetTwdMinor)}`}</dd></div>
       <div><dt>已支出（含機票）</dt><dd>NT${twd(m.spentTwdMinor)}</dd></div>
@@ -72,13 +73,16 @@ function Sources({ state }: { state: DemoState }) {
   const days = TAIWAN_LEISURE.averageNights + 1;
   return <details className="panel sources"><summary>數據來源與假設</summary>
     <dl>
-      <dt>日圓匯率</dt><dd>{rateNote(state.market)}。伺服器每 10 分鐘更新，頁面每分鐘同步；匯率變動時換匯方案會重新報價。{link(state.market.source === "taifex" ? SOURCES.taifex : SOURCES.bot)}</dd>
+      <dt>{CURRENCIES[state.market.currency].name}匯率</dt><dd>{rateNote(state.market)}。伺服器每 30 秒更新，頁面每 10 秒同步；匯率一變，換匯方案、領鈔匯差與預算換算都會跟著重算。{link(state.market.source === "taifex" ? SOURCES.taifex : SOURCES.bot)}</dd>
+      {state.mission?.country === "JP" ? <>
       <dt>每日現金需求 ¥{yen(DAILY_CASH_JPY)}／人</dt><dd>台灣旅客每趟飲食 ¥{yen(TAIWAN_LEISURE.foodJpy)}、交通 ¥{yen(TAIWAN_LEISURE.transportJpy)}、娛樂 ¥{yen(TAIWAN_LEISURE.entertainmentJpy)}，除以 {days} 天，乘以非無現金支付比例 {100 - CASHLESS_PERCENT}%。住宿與購物多為預付或刷卡，不列入。{link(SOURCES.jta)} {link(SOURCES.meti)}</dd>
       <dt>預填 {DEFAULT_NIGHTS} 晚與預算</dt><dd>台灣旅客觀光目的平均 {TAIWAN_LEISURE.averageNights} 泊、每人支出 ¥{yen(TAIWAN_LEISURE.totalJpy)}（不含機票），即每人每日 ¥{yen(DAILY_SPEND_JPY)}。{link(SOURCES.jta)}</dd>
-      <dt>預算水準光譜</dt><dd>「一般」以平均為中心：下緣 ¥{yen(DAILY_ESSENTIALS_JPY)} 是平均的住宿、餐飲、交通合計，上緣取對稱距離。各項金額照平均比例換算，不是個別旅館或餐廳的價格。</dd>
-      <dt>保障缺口</dt><dd>刷卡附贈保險的對象與條件依保險證；實際以華南銀行各卡別公告為準。{link(SOURCES.cardInsurance)} {link(SOURCES.cardInsuranceScope)} 補齊保費按公告 {PREMIUM_REFERENCE.days} 天 NT${PREMIUM_REFERENCE.twd} 依天數估算。{link(SOURCES.travelInsurance)} {link(SOURCES.medicalTransfer)}</dd>
+      <dt>預算水準光譜</dt><dd>「一般」以平均為中心：下緣 ¥{yen(DAILY_ESSENTIALS_JPY)} 是平均的住宿、餐飲、交通合計，上緣取對稱距離。各項金額照平均比例換算，不是個別旅館或餐廳的價格。</dd></>
+        : <><dt>每日現金</dt><dd>這個目的地沒有可引用的官方統計，每日現金由你在建立旅程時自行設定；預算水準光譜目前只有日本。</dd></>}
+      <dt>保障缺口</dt><dd>刷卡附贈保險的對象與條件依保險證；頂級卡（無限、世界、極緻、商務御璽、尊榮）另含海外全程意外，其餘卡別僅搭機期間。部分聯名卡不適用，實際以華南銀行各卡別公告為準。{link(SOURCES.cardInsurance)} {link(SOURCES.cardInsuranceScope)} 補齊保費按公告 {PREMIUM_REFERENCE.days} 天 NT${PREMIUM_REFERENCE.twd} 依天數估算。{link(SOURCES.travelInsurance)} {link(SOURCES.medicalTransfer)}</dd>
       <dt>卡片海外手續費 {TERMS.cardFeeBps / 100}%、回饋 {TERMS.rewardBps / 100}%</dt><dd>{link(SOURCES.cardFee)} {link(SOURCES.cardReward)}</dd>
-      <dt>仍為模擬</dt><dd>機票交易、錢包餘額、方案 A 手續費 NT${twd(TERMS.planFeeTwdMinor)}，以及所有換匯、領鈔、投保與支付動作。Wallet 目前由模擬事件寫入，未來可改接華南信用卡消費紀錄。</dd>
+      <dt>換匯方案</dt><dd>方案 A 線上結購入外幣帳戶，匯率為即期賣出，領現鈔時另收現鈔與即期的匯差（最低 NT${twd(FX.cashOutMinFeeTwdMinor)}）。方案 B 以現鈔賣出匯率直接買現鈔，免手續費：日圓、美元可用外幣 ATM，其他幣別臨櫃，各分行庫存不一。只有現鈔牌價的幣別（韓元、越南盾、馬來幣、菲律賓披索、印尼盾）沒有方案 A。{link(SOURCES.fxFees)}</dd>
+      <dt>仍為模擬</dt><dd>機票交易、錢包餘額，以及所有換匯、領鈔、投保與支付動作。Wallet 目前由模擬事件寫入，未來可改接華南信用卡消費紀錄。</dd>
     </dl>
   </details>;
 }
@@ -86,7 +90,7 @@ function Sources({ state }: { state: DemoState }) {
 export default function PlanPage() {
   const { state } = useDemo();
   if (!state) return null;
-  const heading = <PageHeading eyebrow="BEFORE YOU GO" title="旅行計畫" />;
+  const heading = <PageHeading art="fuji" eyebrow="BEFORE YOU GO" title="旅行計畫" />;
   if (!state.mission) return <>{heading}<NeedsMission /></>;
   return <div className="mission-dashboard">
     {heading}

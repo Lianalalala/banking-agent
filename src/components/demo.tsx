@@ -5,6 +5,8 @@ import useSWR from "swr";
 import useSWRMutation from "swr/mutation";
 import type { Action, DemoState } from "@/domain/types";
 
+export const REFRESH_SECONDS = 10;
+
 async function request(url: string, command?: object): Promise<DemoState> {
   const response = await fetch(url, command && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command) });
   const data = await response.json();
@@ -13,8 +15,8 @@ async function request(url: string, command?: object): Promise<DemoState> {
 }
 
 function useDemoSession() {
-  // Polling keeps the displayed rates and every figure derived from them current.
-  const { data: state, error: loadError, mutate } = useSWR("/api/demo", url => request(url), { refreshInterval: 60_000 });
+  // Polling (and re-checking when the tab regains focus) keeps the rates, the quotes and every figure derived from them current.
+  const { data: state, error: loadError, mutate } = useSWR("/api/demo", url => request(url), { refreshInterval: REFRESH_SECONDS * 1000 });
   const { trigger, isMutating, error: actionError } = useSWRMutation("/api/demo",
     (url, { arg }: { arg: object }) => request(url, arg), { populateCache: true, revalidate: false, throwOnError: false });
   // Every action carries the run, the version it was based on and an idempotency key.

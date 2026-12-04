@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowLeftRight, ArrowRight, BellRing, Check, CreditCard, PiggyBank, Plane, ShieldCheck } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, BellRing, Check, CreditCard, PiggyBank, ShieldCheck } from "lucide-react";
 import { BudgetGauge } from "@/components/budget-gauge";
 import { useDemo } from "@/components/demo";
 import { PageHeading } from "@/components/shell";
+import { CURRENCIES, DESTINATIONS, type Country } from "@/domain/destinations";
 import { budgetSummary, dailyAllowance, missionDays } from "@/domain/finance";
 import { addDays, today, twd } from "@/domain/format";
 import { financialPassport, fixedCostTwdMinor } from "@/domain/mission";
@@ -28,33 +29,39 @@ function MissionForm({ state }: { state: DemoState }) {
     // Prefilled from survey averages: a ticket is typically bought weeks ahead, for a stay of about six nights.
     const departureDate = addDays(today(), 21);
     const typicalTwdMinor = DAILY_SPEND_JPY * (DEFAULT_NIGHTS + 1) * state.market.spotSellE5 / 1000;
-    return { country: "JP", destination: "東京，日本", departureDate, returnDate: addDays(departureDate, DEFAULT_NIGHTS), travelers: "我",
+    return { country: "JP" as Country, destination: "東京，日本", dailyCash: String(DESTINATIONS.JP.dailyCash), departureDate, returnDate: addDays(departureDate, DEFAULT_NIGHTS), travelers: "我",
       budget: String(Math.ceil((fixedTwdMinor + typicalTwdMinor) / 100_000) * 1000) };
   });
   const field = (name: keyof typeof form) => ({ value: form[name], disabled: busy,
     onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [name]: event.target.value }) });
+  // Choosing a country fills in a city and, where a statistic supports one, the daily cash estimate.
+  const pick = (country: Country) => setForm({ ...form, country, destination: `${DESTINATIONS[country].city}，${DESTINATIONS[country].name}`, dailyCash: String(DESTINATIONS[country].dailyCash ?? "") });
+  const place = DESTINATIONS[form.country], currency = CURRENCIES[place.currency];
   const travelers = form.travelers.split(/[,，、]/).map(name => name.trim()).filter(Boolean);
   const days = missionDays(form);
   const budgetTwdMinor = /^\d+$/.test(form.budget.trim()) ? Number(form.budget) * 100 : null;
   function create(event: React.FormEvent) {
     event.preventDefault();
-    void act({ action: "create-mission", profile: { country: form.country as Mission["country"], destination: form.destination,
+    void act({ action: "create-mission", profile: { country: form.country, destination: form.destination, dailyCash: /^\d+$/.test(form.dailyCash) && +form.dailyCash > 0 ? +form.dailyCash : null,
       departureDate: form.departureDate, returnDate: form.returnDate, travelers, budgetTwdMinor } });
   }
   return <form className="panel mission-form" onSubmit={create} aria-label="確認旅程資訊">
     <h2>要去旅行嗎？確認一下，計畫馬上好。</h2>
     <div className="mission-fields">
-      <label>國家<select {...field("country")}><option value="JP">日本</option><option value="other">其他（暫無外幣估算）</option></select></label>
+      <label>國家<select value={form.country} disabled={busy} onChange={event => pick(event.target.value as Country)}>
+        <option value="JP">日本</option><option value="KR">韓國</option>
+        <optgroup label="東南亞">{(Object.keys(DESTINATIONS) as Country[]).filter(code => code !== "JP" && code !== "KR").map(code => <option key={code} value={code}>{DESTINATIONS[code].name}</option>)}</optgroup></select></label>
       <label>城市<input required maxLength={60} {...field("destination")} /></label>
       <label>出發<input type="date" required {...field("departureDate")} /></label>
       <label>返程<input type="date" required min={form.departureDate} {...field("returnDate")} /></label>
       <label>同行者（逗號分隔，最多 8 位）<input required {...field("travelers")} /></label>
       <label>總預算 NT$（含機票，可留空）<input type="number" min={fixedTwdMinor / 100} max="1000000" {...field("budget")} /></label>
+      <label>每人每日現金 {currency.symbol}（{currency.name}，可留空）<input type="number" min="1" max="10000000" placeholder={place.dailyCash ? "" : "沒有統計可參考，請自行估算"} {...field("dailyCash")} /></label>
     </div>
-    {budgetTwdMinor !== null && budgetTwdMinor >= fixedTwdMinor && days >= 1 && days <= 30 && travelers.length > 0 &&
+    {place.note && <p className="panel-footnote">{place.note}</p>}
+    {form.country === "JP" && budgetTwdMinor !== null && budgetTwdMinor >= fixedTwdMinor && days >= 1 && days <= 30 && travelers.length > 0 &&
       <BudgetGauge budgetTwdMinor={budgetTwdMinor} fixedTwdMinor={fixedTwdMinor} days={days} people={travelers.length} rateE5={state.market.spotSellE5} />}
-    <div className="mission-actions"><button className="button primary" disabled={busy} type="submit">建立旅行計畫 <ArrowRight size={16} /></button>
-      <button className="button secondary" disabled={busy} type="button" onClick={() => void act({ action: "decline-intent" })}>不是旅行</button></div>
+    <div className="mission-actions"><button className="button primary" disabled={busy} type="submit">建立旅行計畫 <ArrowRight size={16} /></button></div>
   </form>;
 }
 
@@ -87,24 +94,21 @@ function Overview({ state, m }: { state: DemoState; m: Mission }) {
 }
 
 export default function HomePage() {
-  const { state, busy, act } = useDemo();
+  const { state } = useDemo();
   if (!state) return null;
   const { ticket, mission } = state;
   const daysAway = mission && Math.round((Date.parse(mission.departureDate) - Date.parse(today())) / 86_400_000);
   const step = !mission ? 0 : daysAway! > 0 ? 1 : 2;
   return <div className="mission-dashboard">
-    <PageHeading photo eyebrow="TravelFlow AI"
+    <PageHeading art="fuji" eyebrow="TravelFlow AI"
       title={!mission ? "從一筆交易，陪你出發。" : daysAway! > 0 ? `${mission.destination}，還有 ${daysAway} 天出發。` : `${mission.destination}，旅途愉快。`} />
     <ol className="journey-steps" aria-label="旅程階段">{STEPS.map((label, index) =>
       <li key={label} className={index < step ? "done" : index === step ? "current" : ""} aria-current={index === step ? "step" : undefined}>
         <span>{index < step ? <Check size={13} /> : index + 1}</span>{label}</li>)}</ol>
     {!mission && <div className="transaction-entry"><span className="transaction-entry-icon"><BellRing size={23} /></span>
-      <div><h2>{ticket ? `偵測到機票消費 · ${ticket.merchant} NT$${twd(ticket.amountMinor)}` : "用華南卡買機票的那一刻，旅行的金融計畫就準備好。"}</h2>
-        {ticket && <p>華南信用卡 · 已完成，不會再扣款</p>}</div>
-      {!ticket && <button className="button primary" disabled={busy} onClick={() => void act({ action: "receive-transaction" })}><Plane size={17} />模擬刷卡買機票</button>}
+      <div><h2>偵測到機票消費 · {ticket.merchant} NT${twd(ticket.amountMinor)}</h2><p>華南信用卡 · 已完成，不會再扣款</p></div>
     </div>}
-    {state.intent === "pending" && <MissionForm state={state} />}
-    {state.intent === "declined" && <div className="mission-declined" role="status"><ShieldCheck size={22} /><div><strong>好的，這次不建立旅行計畫。</strong><p>沒有執行任何換匯、支付或設定。</p></div></div>}
+    {!mission && <MissionForm state={state} />}
     {mission && <Overview state={state} m={mission} />}
   </div>;
 }
