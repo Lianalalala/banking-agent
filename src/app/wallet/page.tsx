@@ -11,10 +11,10 @@ import type { Transaction } from "@/domain/types";
 
 function describe(t: Transaction) {
   switch (t.kind) {
-    case "exchange": return { icon: <ArrowLeftRight size={19} />, title: "台幣 → 日圓 · 外幣帳戶", note: "換匯",
-      amount: `+¥${yen(t.amountJpy)}`, detail: `−NT$${twd(t.totalTwdMinor)} · 費用 ${twd(t.feeTwdMinor)}` };
+    case "exchange": return { icon: <ArrowLeftRight size={19} />, title: `台幣 → 日圓 · ${t.delivery === "account" ? "外幣帳戶" : "現鈔"}`, note: t.basis,
+      amount: `+¥${yen(t.amountJpy)}`, detail: `−NT$${twd(t.principalTwdMinor)}` };
     case "cash-transfer": return { icon: <ArrowDownLeft size={19} />, title: t.title, note: "領鈔",
-      amount: `¥${yen(t.amountJpy)}`, detail: "帳戶 − / 現金 ＋ · 費用 0" };
+      amount: `¥${yen(t.amountJpy)}`, detail: `帳戶 → 現鈔 · 匯差 NT$${twd(t.feeTwdMinor)}` };
     case "purchase": return { icon: <ShoppingBag size={19} />, title: t.title, note: `${t.planned ? "行程內" : "額外消費"}・${t.method === "cash" ? "日圓現金" : "華南信用卡"}`,
       amount: t.method === "cash" ? `−¥${yen(t.amountJpy)}` : `−NT$${twd(t.spentTwdMinor)}`,
       detail: `支出 NT$${twd(t.spentTwdMinor)}${t.estimatedRewardTwdMinor ? ` · 預估回饋 ${twd(t.estimatedRewardTwdMinor)} 未入帳` : ""}` };
@@ -32,7 +32,7 @@ export default function WalletPage() {
   const budget = budgetSummary(mission ?? { budgetTwdMinor: null, spentTwdMinor: 0 }, wallet, state.market.spotSellE5);
   const receipt = state.transactions.findLast(item => item.kind === "exchange");
   return <>
-    <PageHeading eyebrow="EVERY CURRENCY. ONE CLEAR PICTURE." title="錢包" />
+    <PageHeading art="skyline" eyebrow="EVERY CURRENCY. ONE CLEAR PICTURE." title="錢包" />
     <div className="wallet-grid">
       <div className="currency-card twd-card"><div className="panel-top"><span className="currency-tag">TW</span><CreditCard size={25} strokeWidth={1.4} /></div>
         <span className="currency-name">台幣資金 <small>NEW TAIWAN DOLLAR</small></span><div className="wallet-number"><span>NT$</span>{twd(wallet.twdMinor)}</div>

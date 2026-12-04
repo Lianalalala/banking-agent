@@ -9,6 +9,8 @@ export const SOURCES = {
   travelInsurance: { label: "華南產險旅行綜合保險：五天四夜、1,000 萬保額最低 777 元（旺得富 2026-01-08）", url: "https://wantrich.chinatimes.com/news/20260108900622-420501" },
   medicalTransfer: { label: "華南產險旅行綜合保險：日韓定期班機醫療轉送（工商時報 2025-11-26）", url: "https://www.ctee.com.tw/news/20251126701769-430305" },
   cardReward: { label: "華南超鑽現金回饋卡：國外消費 2% 無上限（PChome 新聞 2025-11-22）", url: "https://news.pchome.com.tw/expense/creditcards/20251122/index-76377707176345305013.html" },
+  fxFees: { label: "華南銀行國外匯兌業務收費標準（113.06.20 起適用）：賣出外幣現鈔免手續費，自外存帳戶提領現鈔收現鈔與即期匯率差價，最低 NT$100", url: "https://www.hncb.com.tw/wps/wcm/connect/9c0f1ef2-1c10-44ca-b01b-1e59bc853983/%E5%9C%8B%E5%A4%96%E5%8C%AF%E5%85%8C%E6%A5%AD%E5%8B%99%E6%89%8B%E7%BA%8C%E8%B2%BB.pdf?MOD=AJPERES" },
+  fxDiscount: { label: "華南 SnY 數位帳戶線上結購：日圓優待 0.07 分（活動頁所載期間為 113 年，是否延續待確認）", url: "https://event.hncb.com.tw/sny/discount.html" },
   cardFee: { label: "國內發卡銀行國外交易手續費：國際組織 1%＋銀行 0.5%（工商時報 2025-11-15）", url: "https://www.ctee.com.tw/news/20251115700090-439901" },
 } as const;
 

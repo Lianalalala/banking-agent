@@ -2,8 +2,11 @@ import { DAILY_ESSENTIALS_JPY, DAILY_SPEND_JPY, TAIWAN_LEISURE, toHundred } from
 import type { Market, Mission, PaymentMethod, Quote, Wallet } from "./types.ts";
 
 // Card terms: the 1.5% overseas fee is the usual Taiwanese issuer charge and the 2% reward is the bank's cashback card
-// rate for overseas spending (see SOURCES). The NT$30 plan fee is a demo assumption; the flight ticket is simulated.
-export const TERMS = { cardFeeBps: 150, rewardBps: 200, planFeeTwdMinor: 3_000, ticketTwdMinor: 1_280_000 } as const;
+// rate for overseas spending (see SOURCES). The flight ticket is simulated.
+export const TERMS = { cardFeeBps: 150, rewardBps: 200, ticketTwdMinor: 1_280_000 } as const;
+// The bank's FX terms (see SOURCES.fxFees, SOURCES.fxDiscount): online purchases of yen get 0.0007 off the spot rate;
+// withdrawing notes from the FX account costs the cash-minus-spot spread, at least NT$100.
+export const FX = { onlineDiscountE5: 70, cashOutMinFeeTwdMinor: 10_000, atmDailyLimitTwdMinor: 10_000_000 } as const;
 
 export const missionDays = (p: { departureDate: string; returnDate: string }) =>
   Math.round((Date.parse(p.returnDate) - Date.parse(p.departureDate)) / 86_400_000) + 1;
@@ -11,12 +14,15 @@ export const missionDays = (p: { departureDate: string; returnDate: string }) =>
 // Integer inputs; rounds half up to one TWD cent.
 export const jpyToTwdMinor = (jpy: number, rateE5: number) => Math.round(jpy * rateE5 / 1000);
 
-// Plan A: spot selling rate plus a flat fee. Plan B: cash selling rate, no fee.
+export const cashOutFeeTwdMinor = (amountJpy: number, market: Market) =>
+  Math.max(FX.cashOutMinFeeTwdMinor, jpyToTwdMinor(amountJpy, market.cashSellE5 - market.spotSellE5));
+
 export function createQuote(id: "A" | "B", amountJpy: number, market: Market): Quote {
-  const plan = id === "A" ? { basis: "即期賣出", rateE5: market.spotSellE5, feeTwdMinor: TERMS.planFeeTwdMinor }
-    : { basis: "現金賣出", rateE5: market.cashSellE5, feeTwdMinor: 0 };
+  const plan = id === "A"
+    ? { basis: "線上結購 · 即期匯率", delivery: "account" as const, rateE5: market.spotSellE5 - FX.onlineDiscountE5, cashOutFeeTwdMinor: cashOutFeeTwdMinor(amountJpy, market) }
+    : { basis: "外幣 ATM · 現鈔匯率", delivery: "cash" as const, rateE5: market.cashSellE5, cashOutFeeTwdMinor: 0 };
   const principalTwdMinor = jpyToTwdMinor(amountJpy, plan.rateE5);
-  return { id, ...plan, amountJpy, principalTwdMinor, totalTwdMinor: principalTwdMinor + plan.feeTwdMinor };
+  return { id, ...plan, amountJpy, principalTwdMinor, totalTwdMinor: principalTwdMinor + plan.cashOutFeeTwdMinor };
 }
 
 export const requiredJpy = (m: Mission) => m.cashNeeds.reduce((sum, need) => sum + need.jpy - need.settledJpy, 0);

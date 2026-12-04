@@ -30,8 +30,10 @@ const readSidebar = () => { try { return localStorage.getItem(SIDEBAR_KEY) === "
 const Brand = () => <Link href="/home" className="brand" aria-label="TravelFlow AI 首頁"><span className="brand-mark"><Send size={24} strokeWidth={2.2} /></span>
   <span>TravelFlow<span className="brand-ai">AI</span><small>EVENT-DRIVEN TRAVEL BANKING</small></span></Link>;
 
-export function PageHeading({ eyebrow, title, photo = false }: { eyebrow: string; title: string; photo?: boolean }) {
-  return <div className={`page-heading ${photo ? "photo" : ""}`}><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1></div></div>;
+// Each page opens with one of the illustrations in public/art (original vector drawings, see scripts/art.py).
+export function PageHeading({ eyebrow, title, art }: { eyebrow: string; title: string; art: "fuji" | "skyline" | "flight" }) {
+  return <div className="page-heading"><div className="heading-copy"><p className="eyebrow">{eyebrow}</p><h1>{title}</h1></div>
+    <div className="heading-art" style={{ backgroundImage: `url(/art/${art}.svg)` }} aria-hidden="true" /></div>;
 }
 
 export function NeedsMission() {
@@ -52,7 +54,7 @@ function RateBar({ market }: { market: Market }) {
     <a className="text-link" href={source.url} target="_blank" rel="noreferrer">來源</a></div>;
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
+function Shell({ children, logo }: { children: React.ReactNode; logo: string | null }) {
   const pathname = usePathname();
   const { state, busy, error, act } = useDemo();
   const [menuOpen, setMenuOpen] = useState(false); // the drawer on phones
@@ -68,6 +70,8 @@ function Shell({ children }: { children: React.ReactNode }) {
       <Brand /><span className="demo-pill">DEMO</span></header>
     {menuOpen && <button className="scrim" aria-label="關閉選單" onClick={() => setMenuOpen(false)} />}
     <aside className={`sidebar ${menuOpen ? "open" : ""}`}>
+      {/* eslint-disable-next-line @next/next/no-img-element -- the team's own capture, size unknown */}
+      {logo && <img className="bank-logo" src={logo} alt="華南銀行" />}
       <Brand />
       <button className="sidebar-toggle" onClick={toggleSidebar} aria-expanded={!collapsed} aria-label={collapsed ? "展開選單" : "收合選單"} title={collapsed ? "展開選單" : "收合選單"}>
         {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button>
@@ -92,7 +96,7 @@ function Shell({ children }: { children: React.ReactNode }) {
 }
 
 // The cover page stands alone; every other page gets the menu and the shared state.
-export function DashboardShell({ children }: { children: React.ReactNode }) {
+export function DashboardShell({ children, logo }: { children: React.ReactNode; logo: string | null }) {
   const pathname = usePathname();
-  return pathname === "/" ? children : <DemoProvider><Shell>{children}</Shell></DemoProvider>;
+  return pathname === "/" ? children : <DemoProvider><Shell logo={logo}>{children}</Shell></DemoProvider>;
 }

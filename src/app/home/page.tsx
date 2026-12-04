@@ -93,7 +93,7 @@ export default function HomePage() {
   const daysAway = mission && Math.round((Date.parse(mission.departureDate) - Date.parse(today())) / 86_400_000);
   const step = !mission ? 0 : daysAway! > 0 ? 1 : 2;
   return <div className="mission-dashboard">
-    <PageHeading photo eyebrow="TravelFlow AI"
+    <PageHeading art="fuji" eyebrow="TravelFlow AI"
       title={!mission ? "從一筆交易，陪你出發。" : daysAway! > 0 ? `${mission.destination}，還有 ${daysAway} 天出發。` : `${mission.destination}，旅途愉快。`} />
     <ol className="journey-steps" aria-label="旅程階段">{STEPS.map((label, index) =>
       <li key={label} className={index < step ? "done" : index === step ? "current" : ""} aria-current={index === step ? "step" : undefined}>

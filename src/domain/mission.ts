@@ -26,10 +26,11 @@ export function insuranceAwareness(state: DemoState) {
     const policy = state.transactions.findLast(item => item.kind === "insurance" && item.travelers.includes(index));
     const cardCovered = !!cardTicket && traveler.ticketOnCard && ["self", "spouse", "child"].includes(traveler.relation);
     const status = !m.protection.confirmedAt ? "unknown" as const : policy?.kind === "insurance" ? policy.source
-      : traveler.waived ? "waived" as const : cardCovered ? "card-only" as const : "none" as const;
+      : traveler.waived ? "waived" as const : !cardCovered ? "none" as const : m.protection.cardTier === "premium" ? "card-trip" as const : "card-only" as const;
     return { index, name, status };
   });
-  const open = rows.filter(row => row.status === "card-only" || row.status === "none");
+  // Even the premium cards' whole-trip cover pays for death and disability only, so overseas medical stays a gap.
+  const open = rows.filter(row => row.status === "card-only" || row.status === "card-trip" || row.status === "none");
   return { cardTicket, rows, open, premiumTwdMinor: open.length * premiumTwdMinor(missionDays(m)) };
 }
 

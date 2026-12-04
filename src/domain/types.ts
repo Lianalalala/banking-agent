@@ -4,6 +4,8 @@ import { missionDays } from "./finance.ts";
 // TWD is stored in cents (minor); JPY in whole yen. Rates are TWD/JPY × 100,000 (E5).
 const base = z.object({ runId: z.uuid(), version: z.int().positive(), idempotencyKey: z.uuid() });
 const relation = z.enum(["self", "spouse", "child", "parent", "other"]);
+// "premium" cards add whole-trip accident cover (death and disability only) on top of the in-transit cover.
+const cardTier = z.enum(["standard", "premium"]);
 const profileSchema = z.object({
   country: z.enum(["JP", "other"]),
   destination: z.string().trim().min(1).max(60),
@@ -17,13 +19,13 @@ export const commandSchema = z.discriminatedUnion("action", [
   base.extend({ action: z.enum(["reset", "receive-transaction", "decline-intent", "reject"]) }),
   base.extend({ action: z.literal("create-mission"), profile: profileSchema }),
   // Who travels and whose ticket went on the card decides who the card's complimentary insurance covers.
-  base.extend({ action: z.literal("confirm-travelers"), travelers: z.array(z.object({ relation, ticketOnCard: z.boolean() })).min(1).max(8) }),
+  base.extend({ action: z.literal("confirm-travelers"), cardTier, travelers: z.array(z.object({ relation, ticketOnCard: z.boolean() })).min(1).max(8) }),
   // The client states exactly whom it covers and for how much; the server refuses if either differs from its own figures.
   base.extend({ action: z.literal("fill-insurance"), travelers: z.array(z.int().min(0).max(7)).min(1).max(8), premiumTwdMinor: z.int().positive() }),
   base.extend({ action: z.literal("resolve-insurance"), traveler: z.int().min(0).max(7), how: z.enum(["external", "waived"]) }),
   base.extend({ action: z.literal("configure-security"), limitTwdMinor: z.int().min(100_000).max(10_000_000) }),
   base.extend({ action: z.literal("authorize"), quoteId: z.enum(["A", "B"]), amountJpy: z.int().positive() }),
-  base.extend({ action: z.literal("withdraw-cash"), amountJpy: z.int().positive() }),
+  base.extend({ action: z.literal("withdraw-cash"), amountJpy: z.int().positive(), feeTwdMinor: z.int().nonnegative() }),
   base.extend({ action: z.literal("purchase"), title: z.string().trim().min(1).max(60), amountJpy: z.int().min(1).max(10_000_000),
     method: z.enum(["cash", "card"]), cashNeedId: z.string().nullable() }),
 ]);
@@ -32,6 +34,7 @@ export type Command = z.infer<typeof commandSchema>;
 export type MissionProfile = z.infer<typeof profileSchema>;
 export type PaymentMethod = "cash" | "card";
 export type Relation = z.infer<typeof relation>;
+export type CardTier = z.infer<typeof cardTier>;
 // What the UI sends; the provider adds runId, version and a fresh idempotency key.
 export type Action = Command extends infer C ? C extends Command ? Omit<C, "runId" | "version" | "idempotencyKey"> & { idempotencyKey?: string } : never : never;
 
@@ -48,7 +51,7 @@ export interface Mission extends MissionProfile {
   id: string;
   spentTwdMinor: number;
   cashNeeds: CashNeed[];
-  protection: { confirmedAt: string | null; travelers: { relation: Relation; ticketOnCard: boolean; waived: boolean }[] };
+  protection: { confirmedAt: string | null; cardTier: CardTier; travelers: { relation: Relation; ticketOnCard: boolean; waived: boolean }[] };
   security: { overseasEnabled: boolean; limitTwdMinor: number };
 }
 
@@ -60,14 +63,17 @@ export interface Market {
   asOf: string;
 }
 
+// A: buy online into the FX account at the spot rate, pay the cash-out spread when withdrawing notes.
+// B: buy notes directly (FX ATM or counter) at the cash rate, no fee.
 export interface Quote {
   id: "A" | "B";
   basis: string;
+  delivery: "account" | "cash";
   rateE5: number;
-  feeTwdMinor: number;
   amountJpy: number;
-  principalTwdMinor: number;
-  totalTwdMinor: number;
+  principalTwdMinor: number; // debited when authorised
+  cashOutFeeTwdMinor: number; // charged later, only if the yen is withdrawn as notes
+  totalTwdMinor: number; // what it costs in the end to hold the notes
 }
 
 export interface Task {
@@ -88,7 +94,7 @@ export type Transaction = Receipt
   // onCard marks a purchase seen on the bank's credit card. Today it is simulated; a card feed would supply the same records.
   | { kind: "expense"; id: string; title: string; spentTwdMinor: number; onCard: boolean; at: string }
   | { kind: "insurance"; id: string; title: string; source: "hnic" | "external"; travelers: number[]; spentTwdMinor: number; at: string }
-  | { kind: "cash-transfer"; id: string; title: string; amountJpy: number; at: string }
+  | { kind: "cash-transfer"; id: string; title: string; amountJpy: number; feeTwdMinor: number; at: string }
   | { kind: "purchase"; id: string; title: string; amountJpy: number; method: PaymentMethod; planned: boolean;
       spentTwdMinor: number; estimatedRewardTwdMinor: number; at: string };
 

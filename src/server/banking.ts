@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { budgetSummary, cashGap, comparePayments, createQuote, fundingGap, missionDays, requiredJpy, TERMS } from "../domain/finance.ts";
+import { budgetSummary, cashGap, cashOutFeeTwdMinor, comparePayments, createQuote, fundingGap, missionDays, requiredJpy, TERMS } from "../domain/finance.ts";
 import { DAILY_CASH_JPY } from "../domain/sources.ts";
 import { assessTravelIntent, insuranceAwareness } from "../domain/mission.ts";
 import { commandSchema, type DemoState, type Market } from "../domain/types.ts";
@@ -29,7 +29,7 @@ function plan(state: DemoState, trigger: string) {
     recommendedQuoteId: gapJpy && quotes[1].totalTwdMinor < quotes[0].totalTwdMinor ? "B" : "A",
     expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
     events: [{ title: "重新分析旅程資金", detail: `${trigger}；依尚未支應的行程需求與目前錢包分析。`, at },
-      ...gapJpy ? [{ title: "完成換匯方案比較", detail: "已比較匯率、手續費與台幣總成本。", at },
+      ...gapJpy ? [{ title: "完成換匯方案比較", detail: "比較線上結購與直接領現鈔的總成本。", at },
         { title: "等待你的授權", detail: "尚未移動任何資金；你可以確認或拒絕。", at }]
       : [m.country === "JP" ? { title: "資金足以支應已知需求", detail: "持續留意新事件。", at }
         : { title: "目的地外幣模型尚未支援", detail: "外幣需求待人工確認；未知不代表需求零元。", at }]],
@@ -101,7 +101,7 @@ export function apply(state: DemoState, input: unknown, market: Market): DemoSta
         cashNeeds: p.country !== "JP" ? [] : Array.from({ length: missionDays(p) }, (_, i) => (
           { id: `day-${i + 1}`, day: i + 1, label: `${p.travelers.length} 人 · 每日現金估算`, jpy: perDayJpy, settledJpy: 0 })),
         // The cardholder is assumed to be the first traveller; everyone else is confirmed by the user.
-        protection: { confirmedAt: null, travelers: p.travelers.map((_, i) => ({ relation: i ? "other" : "self", ticketOnCard: !i, waived: false })) },
+        protection: { confirmedAt: null, cardTier: "standard", travelers: p.travelers.map((_, i) => ({ relation: i ? "other" : "self", ticketOnCard: !i, waived: false })) },
         security: { overseasEnabled: false, limitTwdMinor: 3_000_000 } };
       state.intent = "confirmed";
       // The ticket is assigned to mission spend once; it is not debited again.
@@ -112,7 +112,7 @@ export function apply(state: DemoState, input: unknown, market: Market): DemoSta
     case "confirm-travelers": {
       const m = mission();
       if (c.travelers.length !== m.travelers.length) throw new BankingError("同行者資料與旅客人數不符。", 400);
-      m.protection = { confirmedAt: at, travelers: c.travelers.map(traveler => ({ ...traveler, waived: false })) };
+      m.protection = { confirmedAt: at, cardTier: c.cardTier, travelers: c.travelers.map(traveler => ({ ...traveler, waived: false })) };
       break;
     }
     case "fill-insurance": {
@@ -149,25 +149,31 @@ export function apply(state: DemoState, input: unknown, market: Market): DemoSta
       const quote = t.quotes.find(q => q.id === c.quoteId);
       if (!quote || quote.amountJpy !== c.amountJpy || fundingGap(m, wallet) !== quote.amountJpy)
         throw new BankingError("換匯金額與準備方案不一致，或現金需求已變更。");
-      const budget = budgetSummary(m, wallet, state.market.spotSellE5);
-      if (budget.liquidTwdMinor < quote.totalTwdMinor || budget.spendingLimitTwdMinor < quote.feeTwdMinor)
-        throw new BankingError("可用台幣或預算不足；緊急預備金不會被動用。");
-      wallet.twdMinor -= quote.totalTwdMinor;
-      wallet.jpyAccount += quote.amountJpy;
-      m.spentTwdMinor += quote.feeTwdMinor; // The principal is an asset conversion, only the fee is an expense.
+      if (budgetSummary(m, wallet, state.market.spotSellE5).liquidTwdMinor < quote.principalTwdMinor)
+        throw new BankingError("可用台幣不足；緊急預備金不會被動用。");
+      // The principal is an asset conversion, not an expense. A lands in the FX account, B is handed out as notes.
+      wallet.twdMinor -= quote.principalTwdMinor;
+      if (quote.delivery === "account") wallet.jpyAccount += quote.amountJpy; else wallet.jpy += quote.amountJpy;
       state.transactions.push({ ...quote, kind: "exchange", id: `SIM-${randomUUID()}`, quoteId: quote.id, at });
       t.status = "completed";
-      t.events.push({ title: "已取得明確授權", detail: `你確認了模擬方案 ${quote.id}。`, at },
-        { title: "模擬換匯完成", detail: "日圓外幣帳戶與交易紀錄已更新；僅手續費計入支出。", at });
+      t.events.push({ title: "已取得明確授權", detail: `你確認了方案 ${quote.id}。`, at },
+        { title: "模擬換匯完成", detail: quote.delivery === "account" ? "日圓已入外幣帳戶；要用現金再領出。" : "日圓現鈔已領出。", at });
       break;
     }
-    case "withdraw-cash":
-      if (c.amountJpy > wallet.jpyAccount || c.amountJpy > cashGap(mission(), wallet))
-        throw new BankingError("模擬領鈔金額超過外幣帳戶餘額或實體現金缺口。", 400);
+    case "withdraw-cash": {
+      const m = mission(), fee = cashOutFeeTwdMinor(c.amountJpy, state.market);
+      if (c.amountJpy > wallet.jpyAccount || c.amountJpy > cashGap(m, wallet))
+        throw new BankingError("領鈔金額超過外幣帳戶餘額或實體現金缺口。", 400);
+      if (c.feeTwdMinor !== fee) throw new BankingError("匯差手續費已變更，請確認最新金額後再領出。");
+      const budget = budgetSummary(m, wallet, state.market.spotSellE5);
+      if (budget.liquidTwdMinor < fee || budget.spendingLimitTwdMinor < fee) throw new BankingError("可用台幣或預算不足以支付匯差；緊急預備金不會被動用。");
       wallet.jpyAccount -= c.amountJpy;
       wallet.jpy += c.amountJpy;
-      state.transactions.push({ kind: "cash-transfer", id: `SIM-CASH-${randomUUID()}`, title: "模擬領鈔 · 外幣帳戶 → 實體現金", amountJpy: c.amountJpy, at });
+      wallet.twdMinor -= fee;
+      m.spentTwdMinor += fee; // the spread charged on cash-out is a real cost of the trip
+      state.transactions.push({ kind: "cash-transfer", id: `SIM-CASH-${randomUUID()}`, title: "領出日圓現鈔", amountJpy: c.amountJpy, feeTwdMinor: fee, at });
       break;
+    }
     case "purchase": {
       const m = mission();
       const paid = comparePayments(c.amountJpy, m, wallet, c.cashNeedId, state.market.spotSellE5).options.find(option => option.method === c.method)!;

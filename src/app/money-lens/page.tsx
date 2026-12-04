@@ -17,7 +17,7 @@ export default function MoneyLensPage() {
   const [needId, setNeedId] = useState("");
   if (!state) return null;
   const { mission, wallet } = state;
-  const heading = <PageHeading eyebrow="A CLEARER LOOK BEFORE YOU BUY." title="消費評估" />;
+  const heading = <PageHeading art="skyline" eyebrow="A CLEARER LOOK BEFORE YOU BUY." title="消費評估" />;
   if (!mission) return <>{heading}<NeedsMission /></>;
 
   const amount = Number(price);
