@@ -1,16 +1,17 @@
 import type { ExpenseTransaction, Trip, Wallet } from "../domain/types.ts";
 
-export function initialTrip(): Trip {
+export function initialTrip(): Trip & { budgetTwdMinor: number } {
   return {
     destination: "東京，日本",
     day: 3,
     totalDays: 5,
     budgetTwdMinor: 3_000_000,
     spentTwdMinor: 1_000_000,
+    planningMode: "planned", dayPlan: null, savedCashNeeds: null,
     cashNeeds: [
-      { day: 3, label: "淺草散策・在地小店", jpy: 4_000 },
-      { day: 4, label: "築地市場・街邊美食", jpy: 4_500 },
-      { day: 5, label: "回程交通・旅途紀念", jpy: 3_500 },
+      { id: "day3-local", day: 3, label: "淺草散策・在地小店", jpy: 4_000, settledJpy: 0 },
+      { id: "day4-food", day: 4, label: "築地市場・街邊美食", jpy: 4_500, settledJpy: 0 },
+      { id: "day5-return", day: 5, label: "回程交通・旅途紀念", jpy: 3_500, settledJpy: 0 },
     ],
   };
 }
@@ -20,6 +21,7 @@ export function initialWallet(): Wallet {
     // NT$20,000 remaining = NT$19,560 + existing ¥2,000 at 0.220.
     twdMinor: 1_956_000,
     jpy: 2_000,
+    jpyAccount: 0,
     reserveTwdMinor: 500_000,
   };
 }

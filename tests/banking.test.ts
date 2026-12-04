@@ -112,7 +112,7 @@ test("insufficient liquid TWD or spendable budget cannot touch emergency funds",
   assert.throws(() => banking.apply(poorCash, authorization(poorCash)), /預備金/);
   assert.deepEqual(poorCash, before);
   const poorBudget = banking.createState();
-  poorBudget.trip.spentTwdMinor = poorBudget.trip.budgetTwdMinor - poorBudget.wallet.reserveTwdMinor - 2999;
+  poorBudget.trip.spentTwdMinor = poorBudget.trip.budgetTwdMinor! - poorBudget.wallet.reserveTwdMinor - 2999;
   assert.throws(() => banking.apply(poorBudget, authorization(poorBudget)), /預備金/);
 });
 

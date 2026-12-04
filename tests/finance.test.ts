@@ -12,7 +12,7 @@ test("Day 3 cash needs produce exactly ¥10,000 shortfall", () => {
 
 test("past days do not inflate future cash needs", () => {
   const trip = initialTrip();
-  trip.cashNeeds.push({ day: 1, label: "past", jpy: 99_000 });
+  trip.cashNeeds.push({ id: "past", day: 1, label: "past", jpy: 99_000, settledJpy: 0 });
   assert.equal(cashGap(trip, initialWallet()), 10_000);
 });
 
@@ -46,6 +46,7 @@ test("invalid and unsafe financial inputs are rejected", () => {
 test("emergency reserve is included in remaining budget and excluded from spendable", () => {
   assert.deepEqual(budgetSummary(initialTrip(), initialWallet()), {
     remainingTwdMinor: 2_000_000, spendableTwdMinor: 1_500_000, liquidTwdMinor: 1_456_000,
+    availableFundsTwdMinor: 1_500_000, spendingLimitTwdMinor: 1_500_000,
   });
 });
 
