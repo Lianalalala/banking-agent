@@ -45,6 +45,6 @@ export function Protection({ state }: { state: DemoState }) {
       : aware.open.length > 0 && <button className="button primary full-width" disabled={busy}
         onClick={() => void act({ action: "fill-insurance", travelers: aware.open.map(row => row.index), premiumTwdMinor: aware.premiumTwdMinor })}>
         <ShieldCheck size={16} />一鍵補齊 {aware.open.length} 位 · NT${twd(aware.premiumTwdMinor)}</button>}
-    <p className="panel-footnote">刷卡附贈只保持卡人、配偶、未滿 25 歲未婚子女。{tier === "premium" ? "頂級卡另含海外全程意外（限身故、失能），不含海外醫療。" : "一般卡別僅限搭機期間。"}補齊後含全程意外與海外突發疾病{state.mission!.country === "JP" ? "，日本行程另含醫療轉送" : ""}。保費為估算。</p>
+    <p className="panel-footnote">刷卡附贈只保持卡人、配偶、未滿 25 歲未婚子女。{tier === "premium" ? "頂級卡另含海外全程意外（限身故、失能），不含海外醫療。" : "一般卡別僅限搭機期間。"}補齊後含全程意外與海外突發疾病{["JP", "KR"].includes(state.mission!.country) ? "，日本、韓國行程另含醫療轉送" : ""}。保費為估算。</p>
   </section>;
 }
