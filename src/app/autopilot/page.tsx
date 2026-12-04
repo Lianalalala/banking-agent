@@ -3,9 +3,9 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Check, CheckCheck, Clock3, Equal, ShieldCheck, Sparkles, X } from "lucide-react";
-import { useDemo } from "@/components/demo";
+import { REFRESH_SECONDS, useDemo } from "@/components/demo";
 import { Receipt } from "@/components/receipt";
-import { NeedsMission, PageHeading } from "@/components/shell";
+import { NeedsMission, PageHeading, rateNote } from "@/components/shell";
 import { cashGap, cashOutFeeTwdMinor, FX } from "@/domain/finance";
 import { localTime, rate, twd, yen } from "@/domain/format";
 import { SOURCES } from "@/domain/sources";
@@ -28,6 +28,7 @@ export default function AutopilotPage() {
   const physicalGap = cashGap(mission, wallet);
   const withdrawJpy = Math.min(physicalGap, wallet.jpyAccount);
   const withdrawFee = cashOutFeeTwdMinor(withdrawJpy, state.market);
+  const saving = task.quotes.length ? Math.max(...task.quotes.map(item => item.totalTwdMinor)) - Math.min(...task.quotes.map(item => item.totalTwdMinor)) : 0;
   const banner = !supported ? { pill: "待估算", title: "這個目的地還沒有外幣估算。" }
     : task.status === "completed" ? { pill: "已完成", title: receipt?.delivery === "cash" ? "換匯完成，日圓現鈔已領出。" : "換匯完成，日圓在外幣帳戶裡。" }
     : task.status === "monitoring" ? { pill: "持續留意", title: "日圓夠用，暫時不用換。" }
@@ -60,12 +61,13 @@ export default function AutopilotPage() {
             <div className="quote-total"><span>拿到現鈔共</span><strong>NT${twd(item.totalTwdMinor)}</strong></div>
             <p className="quote-delivery">{item.delivery === "account" ? "先入外幣帳戶，要用再領" : "直接領日圓現鈔"}</p>
           </label>)}</fieldset>
-          <div className="recommendation-note"><Sparkles size={18} /><p><strong>方案 {best.id} 省 NT${twd(Math.max(...task.quotes.map(item => item.totalTwdMinor)) - best.totalTwdMinor)}。</strong>{best.delivery === "account" ? "線上結購有匯率優惠，金額大時較划算。" : "金額小時，領鈔匯差的最低收費會吃掉線上優惠。"}</p></div>
+          <div className="recommendation-note"><Sparkles size={18} /><p><strong>{saving < 100 ? "兩個方案總成本相同。" : `方案 ${best.id} 省 NT$${twd(saving)}。`}</strong>
+            {saving < 100 ? "直接領現鈔少一個步驟。" : best.delivery === "account" ? "線上結購的匯率較好。" : `金額小時，領鈔匯差的最低收費 NT$${twd(FX.cashOutMinFeeTwdMinor)} 讓線上結購較貴。`}</p></div>
           {FX.atmDailyLimitTwdMinor < Math.max(...task.quotes.map(item => item.totalTwdMinor)) && <p className="panel-footnote">外幣 ATM 每日上限等值 NT${twd(FX.atmDailyLimitTwdMinor)}，超過要分天領。</p>}
           {awaiting && quote ? <><div className="authorization-actions">
             <button className="button secondary" disabled={busy} onClick={() => void act({ action: "reject" })}><X size={16} />先不換</button>
             <button className="button primary" disabled={busy} onClick={() => void act({ action: "authorize", quoteId: quote.id, amountJpy: quote.amountJpy, idempotencyKey: task.id })}><ShieldCheck size={17} />授權方案 {quote.id} · 扣 NT${twd(quote.principalTwdMinor)}</button></div>
-            <p className="authorization-footnote"><Clock3 size={13} />報價有效至 {localTime(task.expiresAt)}，匯率變動會自動更新</p></>
+            <p className="authorization-footnote"><Clock3 size={13} />{localTime(task.events[0].at)} 報價 · {rateNote(state.market)} · 每 {REFRESH_SECONDS} 秒同步，匯率一變就重新報價</p></>
             : <div className={`task-outcome ${done ? "success" : ""}`}>{done ? <Check size={18} /> : <ShieldCheck size={18} />}<span>{done ? "已完成換匯。" : "沒有換匯，資金未變動。"}</span></div>}
         </section>}
         {supported && <section className="panel fx-preparation" aria-label="外幣與現金準備"><div className="panel-top"><span className="section-label">要帶現金嗎？</span></div>

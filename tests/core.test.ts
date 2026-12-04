@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { test } from "node:test";
-import { budgetComfort, budgetSummary, cashGap, cashOutFeeTwdMinor, COMFORT_BANDS, comparePayments, createQuote, dailyAllowance, jpyToTwdMinor, paymentCost } from "../src/domain/finance.ts";
+import { budgetComfort, budgetSummary, cashGap, cashOutFeeTwdMinor, cheaperRoute, COMFORT_BANDS, comparePayments, createQuote, dailyAllowance, jpyToTwdMinor, paymentCost } from "../src/domain/finance.ts";
 import { financialPassport, insuranceAwareness } from "../src/domain/mission.ts";
 import { DAILY_CASH_JPY, DAILY_SPEND_JPY, DEFAULT_NIGHTS, premiumTwdMinor } from "../src/domain/sources.ts";
 import type { Action, DemoState, Market } from "../src/domain/types.ts";
@@ -34,15 +34,18 @@ test("integer money math: half-up cents, the two exchange routes, card fee and r
   assert.equal(jpyToTwdMinor(1, 22_500), 23);
   assert.equal(jpyToTwdMinor(1, 22_400), 22);
   assert.equal(jpyToTwdMinor(10_000, 20_710), 207_100);
-  // A: online purchase at spot minus the 0.0007 discount, then the cash-minus-spot spread (at least NT$100) to take notes out.
-  assert.deepEqual(createQuote("A", 10_000, M), { id: "A", basis: "線上結購 · 即期匯率", delivery: "account", rateE5: 21_930, amountJpy: 10_000,
-    principalTwdMinor: 219_300, cashOutFeeTwdMinor: 10_000, totalTwdMinor: 229_300 });
+  // A: online purchase at the spot rate, then the cash-minus-spot spread (at least NT$100) to take notes out.
+  assert.deepEqual(createQuote("A", 10_000, M), { id: "A", basis: "線上結購 · 即期匯率", delivery: "account", rateE5: 22_000, amountJpy: 10_000,
+    principalTwdMinor: 220_000, cashOutFeeTwdMinor: 10_000, totalTwdMinor: 230_000 });
   // B: notes straight from the FX ATM at the cash rate, no fee.
   assert.deepEqual(createQuote("B", 10_000, M), { id: "B", basis: "外幣 ATM · 現鈔匯率", delivery: "cash", rateE5: 22_500, amountJpy: 10_000,
     principalTwdMinor: 225_000, cashOutFeeTwdMinor: 0, totalTwdMinor: 225_000 });
-  // The minimum fee makes B cheaper for small amounts; above it the online discount wins.
+  // The minimum fee makes B cheaper for small amounts; above it the two routes cost the same.
   assert.deepEqual([cashOutFeeTwdMinor(18_500, M), cashOutFeeTwdMinor(100_000, M)], [10_000, 50_000]);
-  assert.ok(createQuote("A", 100_000, M).totalTwdMinor < createQuote("B", 100_000, M).totalTwdMinor);
+  const [a, b] = [createQuote("A", 100_000, M), createQuote("B", 100_000, M)];
+  assert.equal(a.totalTwdMinor, b.totalTwdMinor);
+  // A tie goes to B (one step fewer); A is recommended only when it saves at least NT$1.
+  assert.deepEqual([cheaperRoute(a, b), cheaperRoute({ ...a, totalTwdMinor: b.totalTwdMinor - 99 }, b), cheaperRoute({ ...a, totalTwdMinor: b.totalTwdMinor - 100 }, b)], ["B", "B", "A"]);
   assert.deepEqual(paymentCost(4_800, "card", 22_000), { feeTwdMinor: 1_584, estimatedRewardTwdMinor: 2_112, chargedTwdMinor: 107_184, estimatedNetTwdMinor: 105_072 });
   assert.equal(paymentCost(4_800, "cash", 22_000).chargedTwdMinor, 105_600);
 });
@@ -64,8 +67,8 @@ test("mission counts the ticket once and prepares quotes without moving money", 
   assert.equal(state.wallet.twdMinor, 1_956_000);
   assert.equal(state.task!.status, "awaiting_authorization");
   assert.equal(state.task!.gapJpy, DAILY_CASH_JPY * 5 - 2_000); // 5 days, one traveller, ¥2,000 already in hand
-  assert.deepEqual(state.task!.quotes.map(quote => quote.totalTwdMinor), [415_705, 416_250]);
-  assert.equal(state.task!.recommendedQuoteId, "A");
+  assert.deepEqual(state.task!.quotes.map(quote => quote.totalTwdMinor), [417_000, 416_250]);
+  assert.equal(state.task!.recommendedQuoteId, "B");
   const pending = send(createState(), { action: "receive-transaction" }); // budget must cover ticket + reserve
   rejects(pending, { runId: pending.runId, version: 2, idempotencyKey: randomUUID(), action: "create-mission", profile: { ...profile, budgetTwdMinor: 1_779_900 } }, 400);
   rejects(pending, { runId: pending.runId, version: 2, idempotencyKey: randomUUID(), action: "create-mission", profile: { ...profile, returnDate: "2026-12-08" } }, 400);
@@ -73,7 +76,7 @@ test("mission counts the ticket once and prepares quotes without moving money", 
 
 test("authorizing A funds the FX account once; the exchange is not an expense and the reserve is untouched", () => {
   const state = authorizeA(missionState());
-  assert.deepEqual(state.wallet, { twdMinor: 1_550_295, jpy: 2_000, jpyAccount: 18_500, reserveTwdMinor: 500_000 });
+  assert.deepEqual(state.wallet, { twdMinor: 1_549_000, jpy: 2_000, jpyAccount: 18_500, reserveTwdMinor: 500_000 });
   assert.equal(state.mission!.spentTwdMinor, 1_280_000);
   assert.equal(budgetSummary(state.mission!, state.wallet, M.spotSellE5).remainingTwdMinor, 1_720_000);
   // B hands the notes out directly: nothing in the FX account, nothing left to withdraw.
@@ -114,7 +117,7 @@ test("withdrawal moves account yen to cash and charges the spread, bounded by ba
   apply(state, withdraw, M);
   assert.equal(state.wallet.jpy, 20_500);
   assert.equal(state.wallet.jpyAccount, 0);
-  assert.equal(state.wallet.twdMinor, 1_540_295);
+  assert.equal(state.wallet.twdMinor, 1_539_000);
   assert.equal(state.mission!.spentTwdMinor, 1_290_000); // ticket + the NT$100 spread
   assert.equal(cashGap(state.mission!, state.wallet), 0);
 });
@@ -127,7 +130,7 @@ test("purchases: planned cash settles the need, extra cash reopens the gap, card
   assert.equal(state.task!.status, "monitoring");
   send(state, { action: "purchase", title: "小物", amountJpy: 4_800, method: "cash", cashNeedId: null });
   assert.equal(state.task!.gapJpy, 4_800);
-  assert.equal(state.task!.recommendedQuoteId, "B"); // NT$1,080 in notes beats NT$1,053 + the NT$100 minimum spread
+  assert.equal(state.task!.recommendedQuoteId, "B"); // NT$1,080 in notes beats NT$1,056 + the NT$100 minimum spread
   const card = { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), action: "purchase", title: "卡片", amountJpy: 4_800, method: "card", cashNeedId: null };
   rejects(state, card); // overseas card use is not enabled yet
   rejects(state, { ...card, cashNeedId: "day-1", amountJpy: DAILY_CASH_JPY - 1_200 + 1 }); // exceeds what is left of that need
@@ -212,7 +215,7 @@ test("a rate change or an expired quote re-prices the pending task and voids wha
   syncMarket(state, { ...M, spotSellE5: 20_710, cashSellE5: 20_860 });
   assert.equal(state.version, version + 1);
   assert.notEqual(state.task!.id, task!.id);
-  assert.deepEqual(state.task!.quotes.map(quote => [quote.rateE5, quote.totalTwdMinor]), [[20_640, 391_840], [20_860, 385_910]]);
+  assert.deepEqual(state.task!.quotes.map(quote => [quote.rateE5, quote.totalTwdMinor]), [[20_710, 393_135], [20_860, 385_910]]);
   assert.equal(state.task!.recommendedQuoteId, "B");
   assert.throws(() => apply(structuredClone(state), stale, state.market), BankingError);
   // A command sent while the rate moves is refused by the same check, before any money moves.

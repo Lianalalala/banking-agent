@@ -41,8 +41,9 @@ export async function fetchMarket(boardUrl = process.env.FX_BOARD_URL ?? BOARD_U
   return board.status === "fulfilled" ? board.value : reference.status === "fulfilled" ? reference.value : null;
 }
 
-// Refreshed every 10 minutes by default; requests in between are served from memory.
-const cache = new LRUCache<string, Market>({ max: 1, ttl: Number(process.env.FX_RATE_TTL_SECONDS ?? 600) * 1000, allowStale: true,
+// Refreshed every 30 seconds by default; requests in between are served from memory. Once the value has expired the
+// next request waits for the new one (allowStale off), so a rate change is never served one refresh late.
+const cache = new LRUCache<string, Market>({ max: 1, ttl: Number(process.env.FX_RATE_TTL_SECONDS ?? 30) * 1000, allowStale: false,
   fetchMethod: async (_key, last, { options }) => {
     const market = await fetchMarket();
     if (!market) options.ttl = 60_000; // sources are down: keep the last good value and retry in a minute

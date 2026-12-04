@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { budgetSummary, cashGap, cashOutFeeTwdMinor, comparePayments, createQuote, fundingGap, missionDays, requiredJpy, TERMS } from "../domain/finance.ts";
+import { budgetSummary, cashGap, cashOutFeeTwdMinor, cheaperRoute, comparePayments, createQuote, fundingGap, missionDays, requiredJpy, TERMS } from "../domain/finance.ts";
 import { DAILY_CASH_JPY } from "../domain/sources.ts";
 import { assessTravelIntent, insuranceAwareness } from "../domain/mission.ts";
 import { commandSchema, type DemoState, type Market } from "../domain/types.ts";
@@ -26,7 +26,7 @@ function plan(state: DemoState, trigger: string) {
   state.task = {
     id: randomUUID(), status: gapJpy ? "awaiting_authorization" : "monitoring", trigger, gapJpy, quotes,
     requiredJpy: requiredJpy(m), heldJpy: wallet.jpy + wallet.jpyAccount,
-    recommendedQuoteId: gapJpy && quotes[1].totalTwdMinor < quotes[0].totalTwdMinor ? "B" : "A",
+    recommendedQuoteId: gapJpy ? cheaperRoute(quotes[0], quotes[1]) : "A",
     expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
     events: [{ title: "重新分析旅程資金", detail: `${trigger}；依尚未支應的行程需求與目前錢包分析。`, at },
       ...gapJpy ? [{ title: "完成換匯方案比較", detail: "比較線上結購與直接領現鈔的總成本。", at },

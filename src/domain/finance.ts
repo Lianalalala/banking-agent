@@ -4,9 +4,9 @@ import type { Market, Mission, PaymentMethod, Quote, Wallet } from "./types.ts";
 // Card terms: the 1.5% overseas fee is the usual Taiwanese issuer charge and the 2% reward is the bank's cashback card
 // rate for overseas spending (see SOURCES). The flight ticket is simulated.
 export const TERMS = { cardFeeBps: 150, rewardBps: 200, ticketTwdMinor: 1_280_000 } as const;
-// The bank's FX terms (see SOURCES.fxFees, SOURCES.fxDiscount): online purchases of yen get 0.0007 off the spot rate;
-// withdrawing notes from the FX account costs the cash-minus-spot spread, at least NT$100.
-export const FX = { onlineDiscountE5: 70, cashOutMinFeeTwdMinor: 10_000, atmDailyLimitTwdMinor: 10_000_000 } as const;
+// The bank's FX terms (see SOURCES.fxFees): withdrawing notes from the FX account costs the cash-minus-spot spread,
+// at least NT$100. No online-purchase discount is applied; set onlineDiscountE5 if the bank confirms one.
+export const FX = { onlineDiscountE5: 0, cashOutMinFeeTwdMinor: 10_000, atmDailyLimitTwdMinor: 10_000_000 } as const;
 
 export const missionDays = (p: { departureDate: string; returnDate: string }) =>
   Math.round((Date.parse(p.returnDate) - Date.parse(p.departureDate)) / 86_400_000) + 1;
@@ -16,6 +16,9 @@ export const jpyToTwdMinor = (jpy: number, rateE5: number) => Math.round(jpy * r
 
 export const cashOutFeeTwdMinor = (amountJpy: number, market: Market) =>
   Math.max(FX.cashOutMinFeeTwdMinor, jpyToTwdMinor(amountJpy, market.cashSellE5 - market.spotSellE5));
+
+// Recommend the online route only when it is cheaper by at least NT$1; on a tie, taking notes directly is one step fewer.
+export const cheaperRoute = (a: Quote, b: Quote) => a.totalTwdMinor + 100 <= b.totalTwdMinor ? a.id : b.id;
 
 export function createQuote(id: "A" | "B", amountJpy: number, market: Market): Quote {
   const plan = id === "A"
