@@ -6,7 +6,8 @@ import { Check, CheckCheck, Clock3, Equal, ShieldCheck, Sparkles, X } from "luci
 import { REFRESH_SECONDS, useDemo } from "@/components/demo";
 import { Receipt } from "@/components/receipt";
 import { NeedsMission, PageHeading, rateNote } from "@/components/shell";
-import { CURRENCIES, DESTINATIONS, fxMoney } from "@/domain/destinations";
+import { money, useUnit } from "@/components/unit";
+import { CURRENCIES, DESTINATIONS } from "@/domain/destinations";
 import { cashGap, cashOutFeeTwdMinor, FX } from "@/domain/finance";
 import { localTime, rate, twd } from "@/domain/format";
 import { SOURCES } from "@/domain/sources";
@@ -14,13 +15,14 @@ import { SOURCES } from "@/domain/sources";
 export default function AutopilotPage() {
   const { state, busy, act } = useDemo();
   const [choice, setChoice] = useState<"A" | "B" | null>(null);
+  const unit = useUnit();
   if (!state) return null;
   const { task, wallet, mission } = state;
   const heading = <PageHeading art="flight" eyebrow="PROACTIVE BY DESIGN. APPROVED BY YOU." title="換匯" />;
   if (!mission || !task) return <>{heading}<NeedsMission /></>;
 
   const supported = mission.dailyCash !== null;
-  const cur = CURRENCIES[mission.currency], fxm = fxMoney(mission.currency), place = DESTINATIONS[mission.country];
+  const cur = CURRENCIES[mission.currency], fxm = money(unit, mission.currency, state.market.spotSellE5), place = DESTINATIONS[mission.country];
   const awaiting = task.status === "awaiting_authorization";
   const done = task.status === "completed" || task.status === "monitoring";
   const receipt = task.status === "completed" ? state.transactions.findLast(item => item.kind === "exchange") : undefined;
