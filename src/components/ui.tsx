@@ -17,11 +17,11 @@ export function LoadingPanel() {
     <span>正在準備你的東京旅程…</span></div>;
 }
 
-export function PageHeading({ eyebrow, title, description, children }: {
-  eyebrow: string; title: string; description: string; children?: React.ReactNode;
+export function PageHeading({ eyebrow, title, description, children, level = 1 }: {
+  eyebrow: string; title: string; description: string; children?: React.ReactNode; level?: 1 | 2;
 }) {
   return <div className="page-heading"><div><p className="eyebrow">{eyebrow}</p>
-    <h1>{title}</h1><p className="page-description">{description}</p></div>{children}</div>;
+    {level === 1 ? <h1>{title}</h1> : <h2 className="journey-section-title">{title}</h2>}<p className="page-description">{description}</p></div>{children}</div>;
 }
 
 export function Modal({ title, children, onClose, busy = false }: {

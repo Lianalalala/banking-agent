@@ -1,13 +1,15 @@
 import type { AgentTask, TaskStatus } from "../../domain/types.ts";
 
 const transitions: Record<TaskStatus, readonly TaskStatus[]> = {
-  detecting: ["comparing"],
+  detecting: ["comparing", "monitoring"],
   comparing: ["awaiting_authorization"],
-  awaiting_authorization: ["authorized", "rejected"],
+  awaiting_authorization: ["authorized", "rejected", "superseded"],
   authorized: ["executing"],
   executing: ["completed"],
   completed: [],
   rejected: [],
+  monitoring: [],
+  superseded: [],
 };
 
 export function transitionTask(

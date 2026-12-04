@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Aperture, Compass, LifeBuoy, Plane, RotateCcw, ShieldCheck, Sparkles, Wallet } from "lucide-react";
 import { DemoProvider, useDemo } from "./demo-provider";
 import { Modal } from "./ui";
+import { DemoDirector } from "@/features/demo/demo-director";
 
 const navigation = [
   { href: "/", label: "Journey", chinese: "我的旅程", icon: Compass },
@@ -26,7 +27,7 @@ function Shell({ children }: { children: React.ReactNode }) {
     <a className="skip-link" href="#main-content">跳至主要內容</a>
     <aside className="sidebar">
       <Link href="/" className="brand" aria-label="TravelFlow AI 首頁"><span className="brand-mark"><Plane size={23} strokeWidth={1.7} /></span>
-        <span>TravelFlow<span className="brand-ai">AI</span><small>YOUR MONEY, IN FLOW.</small></span></Link>
+        <span>TravelFlow<span className="brand-ai">AI</span><small>EVENT-DRIVEN TRAVEL BANKING</small></span></Link>
       <p className="nav-caption">YOUR TRAVEL SPACE</p>
       <nav aria-label="主要導覽">{navigation.map(({ href, label, chinese, icon: Icon }) =>
         <Link href={href} key={href} className={`nav-link ${pathname === href ? "active" : ""}`} aria-current={pathname === href ? "page" : undefined}>
@@ -46,6 +47,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       <main id="main-content" className="main-content">
         {error && <div className="error-banner" role="alert"><LifeBuoy size={20} /><span>{error}</span>
           <button onClick={() => void load()} disabled={busy}>重新整理狀態</button></div>}
+        <DemoDirector />
         {children}
         <footer className="page-footer"><span>Travel well. Spend mindfully.</span><span><ShieldCheck size={14} />模擬資料・非真實金融交易</span></footer>
       </main></div>
@@ -53,7 +55,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       <Link key={href} href={href} className={pathname === href ? "active" : ""} aria-current={pathname === href ? "page" : undefined}>
         <Icon size={21} /><span>{label}</span></Link>)}</nav>
     {resetOpen && <Modal title="重新開始這段旅程？" onClose={() => setResetOpen(false)} busy={busy}>
-      <p className="modal-description">將清除本次模擬換匯與授權紀錄，恢復 Day 3 初始資金。其他 Session 不受影響。</p>
+      <p className="modal-description">將清除交易事件、Travel Mission、Passport、模擬換匯與授權紀錄，恢復 Day 3 初始資金。其他 Session 不受影響。</p>
       {error && <p role="alert" className="input-error">{error}</p>}
       <div className="modal-actions"><button className="button secondary" disabled={busy} onClick={() => setResetOpen(false)}>保留目前旅程</button>
         <button className="button primary" disabled={busy} onClick={() => void reset()}>{busy ? "重置中…" : "確認重置 Demo"}</button></div>

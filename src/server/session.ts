@@ -4,12 +4,15 @@ import { BankingError, MockBankingService } from "./banking/mock-banking-service
 
 const TTL = 8 * 60 * 60_000;
 const MAX_SESSIONS = 250;
+interface SessionEntry { state: DemoState; touchedAt: number }
 
 // A temporary session repository, not a Next/React response cache. Each opaque
 // cookie resolves only its own state. No state is embedded in static page output.
 export class DemoSessionStore {
-  private sessions = new Map<string, { state: DemoState; touchedAt: number }>();
+  private sessions: Map<string, SessionEntry>;
   private banking = new MockBankingService();
+
+  constructor(entries = new Map<string, SessionEntry>()) { this.sessions = entries; }
 
   open(id?: string): { id: string; state: DemoState } {
     this.prune();
@@ -54,5 +57,7 @@ export class DemoSessionStore {
   }
 }
 
-const globalSession = globalThis as typeof globalThis & { travelFlowSessions?: DemoSessionStore };
-export const sessions = globalSession.travelFlowSessions ??= new DemoSessionStore();
+// Schema-specific key prevents old HMR sessions from retaining an incompatible shape.
+const globalSession = globalThis as typeof globalThis & { travelFlowSessionEntriesV4?: Map<string, SessionEntry> };
+// Persist data across HMR, while each module load uses the latest service code.
+export const sessions = new DemoSessionStore(globalSession.travelFlowSessionEntriesV4 ??= new Map());
