@@ -2,61 +2,97 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Aperture, Compass, LifeBuoy, LoaderCircle, Plane, RotateCcw, ShieldCheck, Sparkles, Wallet } from "lucide-react";
+import { useState, useSyncExternalStore } from "react";
+import { Aperture, ArrowLeftRight, Compass, House, LifeBuoy, LoaderCircle, Menu, PanelLeftClose, PanelLeftOpen, RotateCcw, Send, ShieldCheck, Sparkles, Wallet } from "lucide-react";
+import { asOfLabel, rate } from "@/domain/format";
+import { SOURCES } from "@/domain/sources";
+import type { Market } from "@/domain/types";
 import { DemoProvider, useDemo } from "./demo";
 
+// Grouped by when the traveller needs each page: before leaving, then during the trip.
 const navigation = [
-  { href: "/", label: "Journey", chinese: "我的旅程", icon: Compass },
-  { href: "/wallet", label: "Wallet", chinese: "旅遊錢包", icon: Wallet },
-  { href: "/money-lens", label: "Money Lens", chinese: "價格透鏡", icon: Aperture },
-  { href: "/autopilot", label: "Autopilot", chinese: "資金自動駕駛", icon: Sparkles },
+  { href: "/home", label: "首頁", icon: House },
+  { href: "/plan", label: "旅行計畫", icon: Compass, group: "出發前" },
+  { href: "/autopilot", label: "換匯", icon: ArrowLeftRight },
+  { href: "/money-lens", label: "消費評估", icon: Aperture, group: "旅途中" },
+  { href: "/wallet", label: "錢包", icon: Wallet, group: "隨時" },
 ];
 
-export function PageHeading({ eyebrow, title, description, children }: { eyebrow: string; title: string; description: string; children?: React.ReactNode }) {
-  return <div className="page-heading"><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1><p className="page-description">{description}</p></div>{children}</div>;
+// On wide screens the sidebar can shrink to icons; the choice is a per-browser convenience kept in localStorage.
+const SIDEBAR_KEY = "travelflow-sidebar";
+const subscribeSidebar = (notify: () => void) => {
+  window.addEventListener("storage", notify);
+  window.addEventListener(SIDEBAR_KEY, notify);
+  return () => { window.removeEventListener("storage", notify); window.removeEventListener(SIDEBAR_KEY, notify); };
+};
+const readSidebar = () => { try { return localStorage.getItem(SIDEBAR_KEY) === "collapsed"; } catch { return false; } };
+
+const Brand = () => <Link href="/home" className="brand" aria-label="TravelFlow AI 首頁"><span className="brand-mark"><Send size={24} strokeWidth={2.2} /></span>
+  <span>TravelFlow<span className="brand-ai">AI</span><small>EVENT-DRIVEN TRAVEL BANKING</small></span></Link>;
+
+export function PageHeading({ eyebrow, title, photo = false }: { eyebrow: string; title: string; photo?: boolean }) {
+  return <div className={`page-heading ${photo ? "photo" : ""}`}><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1></div></div>;
 }
 
 export function NeedsMission() {
   return <div className="mission-declined" role="status"><ShieldCheck size={21} /><div><strong>尚未建立旅程。</strong>
-    <p>請先到 <Link href="/" className="text-link">Journey</Link> 模擬收到機票交易並建立 Travel Mission；在此之前不會執行任何金融操作。</p></div></div>;
+    <p>先到<Link href="/home" className="text-link">首頁</Link>刷一筆機票，建立旅行計畫。</p></div></div>;
+}
+
+export const rateNote = (market: Market) => ({
+  bot: `即時牌告 ${asOfLabel(market.asOf)}`,
+  taifex: `${market.asOf} 參考匯率估算，非即時`,
+  snapshot: `${market.asOf} 牌告快照，非即時`,
+})[market.source];
+
+function RateBar({ market }: { market: Market }) {
+  const source = market.source === "taifex" ? SOURCES.taifex : SOURCES.bot;
+  return <div className={`rate-bar ${market.source === "bot" ? "" : "fallback"}`} role="status">
+    <strong>JPY {rate(market.spotSellE5)}</strong><span>現金 {rate(market.cashSellE5)}</span><span>{rateNote(market)}</span>
+    <a className="text-link" href={source.url} target="_blank" rel="noreferrer">來源</a></div>;
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { state, busy, error, act } = useDemo();
-  const reset = () => { if (window.confirm("清除本次旅程、換匯與交易紀錄，回到初始狀態？")) void act({ action: "reset" }); };
-  return <div className="app-shell">
+  const [menuOpen, setMenuOpen] = useState(false); // the drawer on phones
+  const collapsed = useSyncExternalStore(subscribeSidebar, readSidebar, () => false);
+  const toggleSidebar = () => {
+    try { localStorage.setItem(SIDEBAR_KEY, collapsed ? "open" : "collapsed"); } catch { /* storage unavailable: the sidebar simply stays as it is */ }
+    window.dispatchEvent(new Event(SIDEBAR_KEY));
+  };
+  const reset = () => { if (window.confirm("清除本次旅程、換匯與交易紀錄，回到初始狀態？")) { setMenuOpen(false); void act({ action: "reset" }); } };
+  return <div className={`app-shell ${collapsed ? "collapsed" : ""}`}>
     <a className="skip-link" href="#main-content">跳至主要內容</a>
-    <aside className="sidebar">
-      <Link href="/" className="brand" aria-label="TravelFlow AI 首頁"><span className="brand-mark"><Plane size={23} strokeWidth={1.7} /></span>
-        <span>TravelFlow<span className="brand-ai">AI</span><small>EVENT-DRIVEN TRAVEL BANKING</small></span></Link>
-      <p className="nav-caption">YOUR TRAVEL SPACE</p>
-      <nav aria-label="主要導覽">{navigation.map(({ href, label, chinese, icon: Icon }) =>
-        <Link href={href} key={href} className={`nav-link ${pathname === href ? "active" : ""}`} aria-current={pathname === href ? "page" : undefined}>
-          <Icon size={21} strokeWidth={1.7} /><span>{label}<small>{chinese}</small></span>
+    <header className="topbar"><button className="menu-button" onClick={() => setMenuOpen(true)} aria-label="開啟選單" aria-expanded={menuOpen}><Menu size={24} /></button>
+      <Brand /><span className="demo-pill">DEMO</span></header>
+    {menuOpen && <button className="scrim" aria-label="關閉選單" onClick={() => setMenuOpen(false)} />}
+    <aside className={`sidebar ${menuOpen ? "open" : ""}`}>
+      <Brand />
+      <button className="sidebar-toggle" onClick={toggleSidebar} aria-expanded={!collapsed} aria-label={collapsed ? "展開選單" : "收合選單"} title={collapsed ? "展開選單" : "收合選單"}>
+        {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button>
+      <nav aria-label="主要導覽">{navigation.map(({ href, label, icon: Icon, group }) => <div key={href}>
+        {group && <p className="nav-caption">{group}</p>}
+        <Link href={href} className={`nav-link ${pathname === href ? "active" : ""}`} aria-current={pathname === href ? "page" : undefined} title={label} onClick={() => setMenuOpen(false)}>
+          <Icon size={22} strokeWidth={1.8} /><span>{label}</span>
           {href === "/autopilot" && state?.task?.status === "awaiting_authorization" && <span className="nav-count">1</span>}
-        </Link>)}</nav>
-      <div className="sidebar-bottom"><div className="agent-mode"><span className="mode-icon"><Sparkles size={18} /></span>
+        </Link></div>)}</nav>
+      <div className="sidebar-bottom"><div className="agent-mode"><span className="mode-icon"><Sparkles size={20} /></span>
         <div><strong>Mock Agent</strong><small>模擬模式・未連接 AI 模型</small></div></div>
-        <button className="sidebar-reset" onClick={reset} disabled={busy}><RotateCcw size={16} />重置 Demo</button>
-        <div className="sidebar-note"><ShieldCheck size={15} /><span>所有資料與交易皆為模擬</span></div></div>
+        <button className="sidebar-reset" onClick={reset} disabled={busy}><RotateCcw size={17} />重置 Demo</button>
+        <div className="sidebar-note"><ShieldCheck size={14} /><span>所有資料與交易皆為模擬</span></div></div>
     </aside>
-    <div className="main-shell">
-      <header className="topbar"><div className="breadcrumb"><span>Travel space</span><span>/</span><strong>{navigation.find(item => item.href === pathname)?.label ?? "Journey"}</strong></div>
-        <Link href="/" className="mobile-brand"><Plane size={19} />TravelFlow <span>AI</span></Link>
-        <div className="topbar-right"><span className="demo-pill">DEMO <span>模擬環境</span></span></div></header>
-      <main id="main-content" className="main-content">
-        {error && <div className="error-banner" role="alert"><LifeBuoy size={20} /><span>{error}</span></div>}
-        {state ? children : <div className="loading-panel" role="status"><LoaderCircle className="spin" size={25} /><span>正在準備你的旅程…</span></div>}
-        <footer className="page-footer"><span>Travel well. Spend mindfully.</span><span><ShieldCheck size={14} />模擬資料・非真實金融交易</span></footer>
-      </main></div>
-    <nav className="mobile-nav" aria-label="行動版主要導覽">{navigation.map(({ href, label, icon: Icon }) =>
-      <Link key={href} href={href} className={pathname === href ? "active" : ""} aria-current={pathname === href ? "page" : undefined}>
-        <Icon size={21} /><span>{label}</span></Link>)}</nav>
-    <button className="mobile-reset" aria-label="重置 Demo" title="重置 Demo" onClick={reset} disabled={busy}><RotateCcw size={17} /></button>
+    <main id="main-content" className="main-content">
+      {error && <div className="error-banner" role="alert"><LifeBuoy size={20} /><span>{error}</span></div>}
+      {state && <RateBar market={state.market} />}
+      {state ? children : <div className="loading-panel" role="status"><LoaderCircle className="spin" size={25} /><span>正在準備你的旅程…</span></div>}
+      <footer className="page-footer"><span>Travel well. Spend mindfully.</span><span><ShieldCheck size={14} />模擬資料・非真實金融交易</span></footer>
+    </main>
   </div>;
 }
 
+// The cover page stands alone; every other page gets the menu and the shared state.
 export function DashboardShell({ children }: { children: React.ReactNode }) {
-  return <DemoProvider><Shell>{children}</Shell></DemoProvider>;
+  const pathname = usePathname();
+  return pathname === "/" ? children : <DemoProvider><Shell>{children}</Shell></DemoProvider>;
 }

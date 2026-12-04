@@ -5,7 +5,7 @@ import { localTime, rate, twd, yen } from "@/domain/format";
 import type { Receipt as ExchangeReceipt } from "@/domain/types";
 
 export function Receipt({ receipt }: { receipt: ExchangeReceipt }) {
-  const rows = [["換匯方案", `方案 ${receipt.quoteId}`], ["入帳方式", "模擬日圓外幣帳戶（不是實體現金）"], ["成交匯率", `${rate(receipt.rateMilli)} TWD / JPY`],
+  const rows = [["換匯方案", `方案 ${receipt.quoteId}`], ["入帳方式", "模擬日圓外幣帳戶（不是實體現金）"], ["成交匯率", `${rate(receipt.rateE5)} TWD / JPY · ${receipt.basis}`],
     ["換匯本金", `NT$${twd(receipt.principalTwdMinor)}`], ["手續費 · 計入支出", `NT$${twd(receipt.feeTwdMinor)}`],
     ["台幣總扣款", `NT$${twd(receipt.totalTwdMinor)}`], ["交易時間", `${localTime(receipt.at)}（台北）`]];
   const text = ["TravelFlow AI — 模擬交易收據（非真實金融交易）", `交易編號：${receipt.id}`, `換入日圓：JPY ${yen(receipt.amountJpy)}`,

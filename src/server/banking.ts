@@ -1,16 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { budgetSummary, cashGap, comparePayments, createQuote, fundingGap, missionDays, requiredJpy, TERMS } from "../domain/finance.ts";
-import { assessTravelIntent, budgetCovered } from "../domain/mission.ts";
-import { commandSchema, type DemoState } from "../domain/types.ts";
+import { DAILY_CASH_JPY } from "../domain/sources.ts";
+import { assessTravelIntent, insuranceAwareness } from "../domain/mission.ts";
+import { commandSchema, type DemoState, type Market } from "../domain/types.ts";
 
 export class BankingError extends Error {
   status: number;
   constructor(message: string, status = 409) { super(message); this.status = status; }
 }
 
-export function createState(): DemoState {
-  return { runId: randomUUID(), version: 1, ticket: null, intent: "idle", mission: null, task: null, transactions: [], operations: [],
+export function createState(market: Market): DemoState {
+  return { runId: randomUUID(), version: 1, market, ticket: null, intent: "idle", mission: null, task: null, transactions: [], operations: [],
     // Opening balances already reflect the paid flight ticket.
     wallet: { twdMinor: 1_956_000, jpy: 2_000, jpyAccount: 0, reserveTwdMinor: 500_000 } };
 }
@@ -21,7 +22,7 @@ function plan(state: DemoState, trigger: string) {
   if (!m) return;
   const at = new Date().toISOString();
   const gapJpy = fundingGap(m, wallet);
-  const quotes = gapJpy ? [createQuote("A", gapJpy), createQuote("B", gapJpy)] : [];
+  const quotes = gapJpy ? [createQuote("A", gapJpy, state.market), createQuote("B", gapJpy, state.market)] : [];
   state.task = {
     id: randomUUID(), status: gapJpy ? "awaiting_authorization" : "monitoring", trigger, gapJpy, quotes,
     requiredJpy: requiredJpy(m), heldJpy: wallet.jpy + wallet.jpyAccount,
@@ -35,8 +36,22 @@ function plan(state: DemoState, trigger: string) {
   };
 }
 
+// Brings in the latest rates. A rate change or an expired quote re-prices the pending task and bumps the version,
+// so anything the user confirmed against the old figures is refused instead of executed at a different price.
+export function syncMarket(state: DemoState, market: Market): DemoState {
+  const changed = market.spotSellE5 !== state.market.spotSellE5 || market.cashSellE5 !== state.market.cashSellE5;
+  const awaiting = state.task?.status === "awaiting_authorization";
+  const expired = awaiting && Date.now() >= Date.parse(state.task!.expiresAt);
+  state.market = market;
+  if (changed || expired) {
+    state.version += 1;
+    if (awaiting) plan(state, changed ? "牌告匯率更新，重新準備方案" : "報價逾 30 分鐘，依最新匯率重新準備");
+  }
+  return state;
+}
+
 // Mutates the given state. Callers pass a private copy so a failed command changes nothing.
-export function apply(state: DemoState, input: unknown): DemoState {
+export function apply(state: DemoState, input: unknown, market: Market): DemoState {
   const parsed = commandSchema.safeParse(input);
   if (!parsed.success) throw new BankingError("操作內容不正確，請確認輸入後重試。", 400);
   const c = parsed.data;
@@ -46,9 +61,10 @@ export function apply(state: DemoState, input: unknown): DemoState {
     if (!isDeepStrictEqual(prior, c)) throw new BankingError("相同識別碼不可用於不同操作內容。");
     return state; // A retry returns the original result and never posts twice.
   }
-  if (c.version !== state.version) throw new BankingError("資料已更新，請確認最新內容後再操作。");
+  syncMarket(state, market);
+  if (c.version !== state.version) throw new BankingError("資料或匯率已更新，請確認最新內容後再操作。");
   if (state.operations.length >= 100) throw new BankingError("已達展示操作上限，請重置 Demo。");
-  if (c.action === "reset") return createState();
+  if (c.action === "reset") return createState(market);
 
   const { wallet, task } = state;
   const at = new Date().toISOString();
@@ -80,28 +96,44 @@ export function apply(state: DemoState, input: unknown): DemoState {
       const p = c.profile;
       if (p.budgetTwdMinor !== null && p.budgetTwdMinor < state.ticket.amountMinor + wallet.reserveTwdMinor)
         throw new BankingError("總預算須包含已完成的機票與緊急預備金。", 400);
-      const perDayJpy = TERMS.dailyCashJpy * p.travelers.length;
-      state.mission = { ...p, id: randomUUID(), spentTwdMinor: state.ticket.amountMinor, budgetReviewed: false,
+      const perDayJpy = DAILY_CASH_JPY * p.travelers.length;
+      state.mission = { ...p, id: randomUUID(), spentTwdMinor: state.ticket.amountMinor,
         cashNeeds: p.country !== "JP" ? [] : Array.from({ length: missionDays(p) }, (_, i) => (
-          { id: `day-${i + 1}`, day: i + 1, label: `${p.travelers.length} 人 · 每日 Mock 現金估算`, jpy: perDayJpy, settledJpy: 0 })),
-        protection: { travelerInfo: p.travelers.map(() => false), cardBenefits: false, medical: false, baggage: false, reviewedAt: null },
+          { id: `day-${i + 1}`, day: i + 1, label: `${p.travelers.length} 人 · 每日現金估算`, jpy: perDayJpy, settledJpy: 0 })),
+        // The cardholder is assumed to be the first traveller; everyone else is confirmed by the user.
+        protection: { confirmedAt: null, travelers: p.travelers.map((_, i) => ({ relation: i ? "other" : "self", ticketOnCard: !i, waived: false })) },
         security: { overseasEnabled: false, limitTwdMinor: 3_000_000 } };
       state.intent = "confirmed";
       // The ticket is assigned to mission spend once; it is not debited again.
-      state.transactions.push({ kind: "expense", id: state.ticket.id, title: "Japan Airlines · 已完成機票（外部交易通知）", spentTwdMinor: state.ticket.amountMinor, at });
+      state.transactions.push({ kind: "expense", id: state.ticket.id, title: "Japan Airlines · 機票", spentTwdMinor: state.ticket.amountMinor, onCard: true, at });
       plan(state, "已確認旅程：依天數與旅客數估算日圓需求");
       break;
     }
-    case "review-budget": {
+    case "confirm-travelers": {
       const m = mission();
-      if (!budgetCovered(m, state)) throw new BankingError("已知外幣需求超過可消費資金，請先調整預算或旅程。");
-      m.budgetReviewed = true;
+      if (c.travelers.length !== m.travelers.length) throw new BankingError("同行者資料與旅客人數不符。", 400);
+      m.protection = { confirmedAt: at, travelers: c.travelers.map(traveler => ({ ...traveler, waived: false })) };
       break;
     }
-    case "review-protection": {
+    case "fill-insurance": {
+      const m = mission(), aware = insuranceAwareness(state);
+      if (!isDeepStrictEqual(c.travelers, aware.open.map(row => row.index)) || c.premiumTwdMinor !== aware.premiumTwdMinor)
+        throw new BankingError("保障狀況或保費已變更，請確認最新內容後再補齊。");
+      const budget = budgetSummary(m, wallet, state.market.spotSellE5);
+      if (budget.liquidTwdMinor < c.premiumTwdMinor || budget.spendingLimitTwdMinor < c.premiumTwdMinor)
+        throw new BankingError("可用台幣或預算不足；緊急預備金不會被動用。");
+      wallet.twdMinor -= c.premiumTwdMinor;
+      m.spentTwdMinor += c.premiumTwdMinor;
+      state.transactions.push({ kind: "insurance", id: `SIM-INS-${randomUUID()}`, source: "hnic", travelers: c.travelers, spentTwdMinor: c.premiumTwdMinor, at,
+        title: `旅行綜合保險 · ${c.travelers.map(index => m.travelers[index]).join("、")}` });
+      break;
+    }
+    case "resolve-insurance": {
       const m = mission();
-      if (c.travelerInfo.length !== m.travelers.length) throw new BankingError("保障健檢資料與旅客人數不符。", 400);
-      m.protection = { travelerInfo: c.travelerInfo, cardBenefits: c.cardBenefits, medical: c.medical, baggage: c.baggage, reviewedAt: at };
+      if (!insuranceAwareness(state).open.some(row => row.index === c.traveler)) throw new BankingError("這位旅客目前沒有待處理的保障缺口。");
+      if (c.how === "waived") m.protection.travelers[c.traveler].waived = true;
+      else state.transactions.push({ kind: "insurance", id: `SIM-INS-${randomUUID()}`, source: "external", travelers: [c.traveler], spentTwdMinor: 0, at,
+        title: `自行投保 · ${m.travelers[c.traveler]}` });
       break;
     }
     case "configure-security":
@@ -117,8 +149,7 @@ export function apply(state: DemoState, input: unknown): DemoState {
       const quote = t.quotes.find(q => q.id === c.quoteId);
       if (!quote || quote.amountJpy !== c.amountJpy || fundingGap(m, wallet) !== quote.amountJpy)
         throw new BankingError("換匯金額與準備方案不一致，或現金需求已變更。");
-      if (Date.now() >= Date.parse(t.expiresAt)) throw new BankingError("方案已逾 30 分鐘有效期，請重置 Demo 重新準備。");
-      const budget = budgetSummary(m, wallet);
+      const budget = budgetSummary(m, wallet, state.market.spotSellE5);
       if (budget.liquidTwdMinor < quote.totalTwdMinor || budget.spendingLimitTwdMinor < quote.feeTwdMinor)
         throw new BankingError("可用台幣或預算不足；緊急預備金不會被動用。");
       wallet.twdMinor -= quote.totalTwdMinor;
@@ -139,7 +170,7 @@ export function apply(state: DemoState, input: unknown): DemoState {
       break;
     case "purchase": {
       const m = mission();
-      const paid = comparePayments(c.amountJpy, m, wallet, c.cashNeedId).options.find(option => option.method === c.method)!;
+      const paid = comparePayments(c.amountJpy, m, wallet, c.cashNeedId, state.market.spotSellE5).options.find(option => option.method === c.method)!;
       if (paid.issue) throw new BankingError(paid.issue);
       if (c.method === "cash") wallet.jpy -= c.amountJpy;
       else wallet.twdMinor -= paid.chargedTwdMinor;

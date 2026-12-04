@@ -13,7 +13,8 @@ async function request(url: string, command?: object): Promise<DemoState> {
 }
 
 function useDemoSession() {
-  const { data: state, error: loadError, mutate } = useSWR("/api/demo", url => request(url), { revalidateOnFocus: false });
+  // Polling keeps the displayed rates and every figure derived from them current.
+  const { data: state, error: loadError, mutate } = useSWR("/api/demo", url => request(url), { refreshInterval: 60_000 });
   const { trigger, isMutating, error: actionError } = useSWRMutation("/api/demo",
     (url, { arg }: { arg: object }) => request(url, arg), { populateCache: true, revalidate: false, throwOnError: false });
   // Every action carries the run, the version it was based on and an idempotency key.

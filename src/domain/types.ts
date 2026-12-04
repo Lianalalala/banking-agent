@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { missionDays } from "./finance.ts";
 
-// TWD is stored in cents (minor); JPY in whole yen. Rates are TWD/JPY × 1,000.
+// TWD is stored in cents (minor); JPY in whole yen. Rates are TWD/JPY × 100,000 (E5).
 const base = z.object({ runId: z.uuid(), version: z.int().positive(), idempotencyKey: z.uuid() });
+const relation = z.enum(["self", "spouse", "child", "parent", "other"]);
 const profileSchema = z.object({
   country: z.enum(["JP", "other"]),
   destination: z.string().trim().min(1).max(60),
@@ -13,10 +14,13 @@ const profileSchema = z.object({
 }).refine(p => missionDays(p) >= 1 && missionDays(p) <= 30, "旅程需為 1–30 天");
 
 export const commandSchema = z.discriminatedUnion("action", [
-  base.extend({ action: z.enum(["reset", "receive-transaction", "decline-intent", "review-budget", "reject"]) }),
+  base.extend({ action: z.enum(["reset", "receive-transaction", "decline-intent", "reject"]) }),
   base.extend({ action: z.literal("create-mission"), profile: profileSchema }),
-  base.extend({ action: z.literal("review-protection"), travelerInfo: z.array(z.boolean()).max(8),
-    cardBenefits: z.boolean(), medical: z.boolean(), baggage: z.boolean() }),
+  // Who travels and whose ticket went on the card decides who the card's complimentary insurance covers.
+  base.extend({ action: z.literal("confirm-travelers"), travelers: z.array(z.object({ relation, ticketOnCard: z.boolean() })).min(1).max(8) }),
+  // The client states exactly whom it covers and for how much; the server refuses if either differs from its own figures.
+  base.extend({ action: z.literal("fill-insurance"), travelers: z.array(z.int().min(0).max(7)).min(1).max(8), premiumTwdMinor: z.int().positive() }),
+  base.extend({ action: z.literal("resolve-insurance"), traveler: z.int().min(0).max(7), how: z.enum(["external", "waived"]) }),
   base.extend({ action: z.literal("configure-security"), limitTwdMinor: z.int().min(100_000).max(10_000_000) }),
   base.extend({ action: z.literal("authorize"), quoteId: z.enum(["A", "B"]), amountJpy: z.int().positive() }),
   base.extend({ action: z.literal("withdraw-cash"), amountJpy: z.int().positive() }),
@@ -27,6 +31,7 @@ export const commandSchema = z.discriminatedUnion("action", [
 export type Command = z.infer<typeof commandSchema>;
 export type MissionProfile = z.infer<typeof profileSchema>;
 export type PaymentMethod = "cash" | "card";
+export type Relation = z.infer<typeof relation>;
 // What the UI sends; the provider adds runId, version and a fresh idempotency key.
 export type Action = Command extends infer C ? C extends Command ? Omit<C, "runId" | "version" | "idempotencyKey"> & { idempotencyKey?: string } : never : never;
 
@@ -43,14 +48,22 @@ export interface Mission extends MissionProfile {
   id: string;
   spentTwdMinor: number;
   cashNeeds: CashNeed[];
-  budgetReviewed: boolean;
-  protection: { travelerInfo: boolean[]; cardBenefits: boolean; medical: boolean; baggage: boolean; reviewedAt: string | null };
+  protection: { confirmedAt: string | null; travelers: { relation: Relation; ticketOnCard: boolean; waived: boolean }[] };
   security: { overseasEnabled: boolean; limitTwdMinor: number };
+}
+
+// Bank selling rates for JPY. "bot" is the live board, "taifex" a daily reference plus the board spread, "snapshot" a dated copy.
+export interface Market {
+  spotSellE5: number;
+  cashSellE5: number;
+  source: "bot" | "taifex" | "snapshot";
+  asOf: string;
 }
 
 export interface Quote {
   id: "A" | "B";
-  rateMilli: number;
+  basis: string;
+  rateE5: number;
   feeTwdMinor: number;
   amountJpy: number;
   principalTwdMinor: number;
@@ -72,7 +85,9 @@ export interface Task {
 
 export type Receipt = Omit<Quote, "id"> & { kind: "exchange"; id: string; quoteId: "A" | "B"; at: string };
 export type Transaction = Receipt
-  | { kind: "expense"; id: string; title: string; spentTwdMinor: number; at: string }
+  // onCard marks a purchase seen on the bank's credit card. Today it is simulated; a card feed would supply the same records.
+  | { kind: "expense"; id: string; title: string; spentTwdMinor: number; onCard: boolean; at: string }
+  | { kind: "insurance"; id: string; title: string; source: "hnic" | "external"; travelers: number[]; spentTwdMinor: number; at: string }
   | { kind: "cash-transfer"; id: string; title: string; amountJpy: number; at: string }
   | { kind: "purchase"; id: string; title: string; amountJpy: number; method: PaymentMethod; planned: boolean;
       spentTwdMinor: number; estimatedRewardTwdMinor: number; at: string };
@@ -80,6 +95,7 @@ export type Transaction = Receipt
 export interface DemoState {
   runId: string;
   version: number;
+  market: Market;
   ticket: { id: string; merchant: string; amountMinor: number; hint: string } | null;
   intent: "idle" | "pending" | "declined" | "confirmed";
   mission: Mission | null;

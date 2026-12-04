@@ -1,14 +1,20 @@
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import { test } from "node:test";
-import { budgetSummary, cashGap, comparePayments, createQuote, jpyToTwdMinor, paymentCost } from "../src/domain/finance.ts";
-import { financialPassport } from "../src/domain/mission.ts";
-import type { Action, DemoState } from "../src/domain/types.ts";
-import { apply, BankingError, createState } from "../src/server/banking.ts";
+import { budgetComfort, budgetSummary, cashGap, COMFORT_BANDS, comparePayments, createQuote, dailyAllowance, jpyToTwdMinor, paymentCost } from "../src/domain/finance.ts";
+import { financialPassport, insuranceAwareness } from "../src/domain/mission.ts";
+import { DAILY_CASH_JPY, DAILY_SPEND_JPY, DEFAULT_NIGHTS, premiumTwdMinor } from "../src/domain/sources.ts";
+import type { Action, DemoState, Market } from "../src/domain/types.ts";
+import { apply, BankingError, createState as createStateAt, syncMarket } from "../src/server/banking.ts";
+import { fetchMarket, parseBoard, parseReference } from "../src/server/rates.ts";
 import { applyCommand, openSession } from "../src/server/session.ts";
 
+// Fixed rates keep the arithmetic readable: spot selling 0.220, cash selling 0.225.
+const M: Market = { spotSellE5: 22_000, cashSellE5: 22_500, source: "snapshot", asOf: "2026-12-04" };
+const createState = () => createStateAt(M);
 const send = (state: DemoState, action: Action) =>
-  apply(state, { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), ...action });
+  apply(state, { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), ...action }, M);
 const profile = { country: "JP" as const, destination: "東京，日本", departureDate: "2026-12-09", returnDate: "2026-12-13", travelers: ["旅客 1"], budgetTwdMinor: 3_000_000 };
 function missionState(overrides = {}) {
   const state = createState();
@@ -19,18 +25,19 @@ const authorizeA = (state: DemoState) => send(state, { action: "authorize", quot
 // A rejected command must leave the state exactly as it was.
 function rejects(state: DemoState, input: unknown, status?: number) {
   const before = structuredClone(state);
-  assert.throws(() => apply(structuredClone(state), input), (error: unknown) =>
+  assert.throws(() => apply(structuredClone(state), input, M), (error: unknown) =>
     error instanceof BankingError && (status === undefined || error.status === status));
   assert.deepEqual(state, before);
 }
 
 test("integer money math: half-up cents, quote A NT$2,230 vs B NT$2,250, card fee and reward", () => {
-  assert.equal(jpyToTwdMinor(1, 225), 23);
-  assert.equal(jpyToTwdMinor(1, 224), 22);
-  assert.equal(createQuote("A", 10_000).totalTwdMinor, 223_000);
-  assert.equal(createQuote("B", 10_000).totalTwdMinor, 225_000);
-  assert.deepEqual(paymentCost(4_800, "card"), { feeTwdMinor: 1_584, estimatedRewardTwdMinor: 1_056, chargedTwdMinor: 107_184, estimatedNetTwdMinor: 106_128 });
-  assert.equal(paymentCost(4_800, "cash").chargedTwdMinor, 105_600);
+  assert.equal(jpyToTwdMinor(1, 22_500), 23);
+  assert.equal(jpyToTwdMinor(1, 22_400), 22);
+  assert.equal(jpyToTwdMinor(10_000, 20_710), 207_100);
+  assert.equal(createQuote("A", 10_000, M).totalTwdMinor, 223_000);
+  assert.equal(createQuote("B", 10_000, M).totalTwdMinor, 225_000);
+  assert.deepEqual(paymentCost(4_800, "card", 22_000), { feeTwdMinor: 1_584, estimatedRewardTwdMinor: 2_112, chargedTwdMinor: 107_184, estimatedNetTwdMinor: 105_072 });
+  assert.equal(paymentCost(4_800, "cash", 22_000).chargedTwdMinor, 105_600);
 });
 
 test("a transaction notification never debits, and declining blocks every financial operation", () => {
@@ -49,7 +56,8 @@ test("mission counts the ticket once and prepares quotes without moving money", 
   assert.equal(state.mission!.spentTwdMinor, 1_280_000);
   assert.equal(state.wallet.twdMinor, 1_956_000);
   assert.equal(state.task!.status, "awaiting_authorization");
-  assert.equal(state.task!.gapJpy, 10_000);
+  assert.equal(state.task!.gapJpy, DAILY_CASH_JPY * 5 - 2_000); // 5 days, one traveller, ¥2,000 already in hand
+  assert.deepEqual(state.task!.quotes.map(quote => quote.totalTwdMinor), [410_000, 416_250]);
   assert.equal(state.task!.recommendedQuoteId, "A");
   const pending = send(createState(), { action: "receive-transaction" }); // budget must cover ticket + reserve
   rejects(pending, { runId: pending.runId, version: 2, idempotencyKey: randomUUID(), action: "create-mission", profile: { ...profile, budgetTwdMinor: 1_779_900 } }, 400);
@@ -58,22 +66,22 @@ test("mission counts the ticket once and prepares quotes without moving money", 
 
 test("authorizing A funds the FX account once; only the fee is an expense and the reserve is untouched", () => {
   const state = authorizeA(missionState());
-  assert.deepEqual(state.wallet, { twdMinor: 1_733_000, jpy: 2_000, jpyAccount: 10_000, reserveTwdMinor: 500_000 });
+  assert.deepEqual(state.wallet, { twdMinor: 1_546_000, jpy: 2_000, jpyAccount: 18_500, reserveTwdMinor: 500_000 });
   assert.equal(state.mission!.spentTwdMinor, 1_283_000);
-  assert.equal(budgetSummary(state.mission!, state.wallet).remainingTwdMinor, 1_717_000);
+  assert.equal(budgetSummary(state.mission!, state.wallet, M.spotSellE5).remainingTwdMinor, 1_717_000);
   assert.equal(state.task!.status, "completed");
   // Replaying the same request returns the original result; a different payload on the same key is refused.
   const replay = state.operations.at(-1)!;
-  assert.deepEqual(apply(structuredClone(state), replay), state);
+  assert.deepEqual(apply(structuredClone(state), replay, M), state);
   rejects(state, { ...replay, quoteId: "B" });
   rejects(state, { ...replay, idempotencyKey: randomUUID(), version: state.version });
 });
 
 test("rejecting, tampering, stale versions, expiry and insufficient funds leave balances unchanged", () => {
   const state = missionState();
-  const command = { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), action: "authorize", quoteId: "A", amountJpy: 10_000 };
-  rejects(state, { ...command, amountJpy: 9_999 });
-  rejects(state, { ...command, amountJpy: 10_000.5 }, 400);
+  const command = { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), action: "authorize", quoteId: "A", amountJpy: 18_500 };
+  rejects(state, { ...command, amountJpy: 18_499 });
+  rejects(state, { ...command, amountJpy: 18_500.5 }, 400);
   rejects(state, { ...command, quoteId: "C" }, 400);
   rejects(state, { ...command, version: state.version + 1 });
   rejects(state, { ...command, runId: randomUUID() });
@@ -88,9 +96,9 @@ test("rejecting, tampering, stale versions, expiry and insufficient funds leave 
 
 test("withdrawal moves account yen to cash without expense, bounded by balance and cash gap", () => {
   const state = authorizeA(missionState());
-  rejects(state, { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), action: "withdraw-cash", amountJpy: 10_001 });
-  send(state, { action: "withdraw-cash", amountJpy: 10_000 });
-  assert.equal(state.wallet.jpy, 12_000);
+  rejects(state, { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), action: "withdraw-cash", amountJpy: 18_501 });
+  send(state, { action: "withdraw-cash", amountJpy: 18_500 });
+  assert.equal(state.wallet.jpy, 20_500);
   assert.equal(state.wallet.jpyAccount, 0);
   assert.equal(state.mission!.spentTwdMinor, 1_283_000);
   assert.equal(cashGap(state.mission!, state.wallet), 0);
@@ -98,18 +106,18 @@ test("withdrawal moves account yen to cash without expense, bounded by balance a
 
 test("purchases: planned cash settles the need, extra cash reopens the gap, card needs the security limit", () => {
   const state = authorizeA(missionState());
-  send(state, { action: "withdraw-cash", amountJpy: 10_000 });
+  send(state, { action: "withdraw-cash", amountJpy: 18_500 });
   send(state, { action: "purchase", title: "午餐", amountJpy: 1_200, method: "cash", cashNeedId: "day-1" });
-  assert.equal(state.wallet.jpy, 10_800);
+  assert.equal(state.wallet.jpy, 19_300);
   assert.equal(state.task!.status, "monitoring");
   send(state, { action: "purchase", title: "小物", amountJpy: 4_800, method: "cash", cashNeedId: null });
   assert.equal(state.task!.gapJpy, 4_800);
   assert.equal(state.task!.recommendedQuoteId, "B"); // NT$1,080 beats NT$1,086 for a small amount
   const card = { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), action: "purchase", title: "卡片", amountJpy: 4_800, method: "card", cashNeedId: null };
   rejects(state, card); // overseas card use is not enabled yet
-  rejects(state, { ...card, cashNeedId: "day-1", amountJpy: 1_201 }); // exceeds what is left of that need
+  rejects(state, { ...card, cashNeedId: "day-1", amountJpy: DAILY_CASH_JPY - 1_200 + 1 }); // exceeds what is left of that need
   send(state, { action: "configure-security", limitTwdMinor: 100_000 });
-  assert.match(comparePayments(4_800, state.mission!, state.wallet, null).options[1].issue!, /限額/);
+  assert.match(comparePayments(4_800, state.mission!, state.wallet, null, M.spotSellE5).options[1].issue!, /限額/);
   send(state, { action: "configure-security", limitTwdMinor: 3_000_000 });
   const twdBefore = state.wallet.twdMinor, spentBefore = state.mission!.spentTwdMinor;
   send(state, { action: "purchase", title: "卡片", amountJpy: 4_800, method: "card", cashNeedId: null });
@@ -119,28 +127,124 @@ test("purchases: planned cash settles the need, extra cash reopens the gap, card
 
 test("passport stamps come from recorded tasks: 0 → 100, and unsupported destinations stay explicit", () => {
   const state = missionState({ travelers: ["甲", "乙"], budgetTwdMinor: null });
-  assert.equal(financialPassport(state).score, 0);
-  assert.equal(state.task!.gapJpy, 2_400 * 5 * 2 - 2_000);
-  send(state, { action: "review-budget" });
+  assert.deepEqual(financialPassport(state).tasks.map(task => task.status), ["completed", "needs_confirmation", "needs_confirmation", "needs_confirmation"]);
+  assert.equal(state.task!.gapJpy, DAILY_CASH_JPY * 5 * 2 - 2_000);
   authorizeA(state);
-  rejects(state, { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), action: "review-protection", travelerInfo: [true], cardBenefits: true, medical: true, baggage: true });
-  send(state, { action: "review-protection", travelerInfo: [true, false], cardBenefits: true, medical: true, baggage: true });
-  assert.equal(financialPassport(state).tasks[2].status, "in_progress");
-  send(state, { action: "review-protection", travelerInfo: [true, true], cardBenefits: true, medical: true, baggage: true });
+  send(state, { action: "confirm-travelers", travelers: [{ relation: "self", ticketOnCard: true }, { relation: "spouse", ticketOnCard: true }] });
+  assert.equal(financialPassport(state).tasks[2].detail, "2 位旅客有缺口");
+  send(state, { action: "fill-insurance", travelers: [0, 1], premiumTwdMinor: 155_400 });
   send(state, { action: "configure-security", limitTwdMinor: 3_000_000 });
   assert.equal(financialPassport(state).score, 100);
   const other = missionState({ country: "other", destination: "首爾" });
   assert.equal(other.task!.status, "monitoring");
   assert.equal(financialPassport(other).tasks[1].status, "pending");
+  const tight = missionState({ travelers: ["甲", "乙", "丙", "丁"], budgetTwdMinor: 1_800_000 }); // budget cannot cover the estimated needs
+  assert.equal(financialPassport(tight).tasks[0].status, "needs_confirmation");
   assert.equal(send(state, { action: "reset" }).mission, null);
 });
 
+test("insurance awareness reads the Wallet: card cover for the cardholder's family only, gaps closed by a recorded decision", () => {
+  const state = missionState({ travelers: ["我", "太太", "兒子", "媽媽"], budgetTwdMinor: null });
+  const statuses = () => insuranceAwareness(state).rows.map(row => row.status);
+  assert.ok(insuranceAwareness(state).cardTicket); // the airline ticket was seen on the bank's card
+  assert.deepEqual(statuses(), ["unknown", "unknown", "unknown", "unknown"]);
+  rejects(state, { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), action: "fill-insurance", travelers: [0], premiumTwdMinor: 77_700 });
+  rejects(state, { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), action: "confirm-travelers", travelers: [{ relation: "self", ticketOnCard: true }] }, 400);
+  send(state, { action: "confirm-travelers", travelers: [{ relation: "self", ticketOnCard: true }, { relation: "spouse", ticketOnCard: true },
+    { relation: "child", ticketOnCard: false }, { relation: "parent", ticketOnCard: true }] });
+  // The child's ticket was not on the card and parents are outside the card's cover: both have nothing.
+  assert.deepEqual(statuses(), ["card-only", "card-only", "none", "none"]);
+  const before = structuredClone(state.wallet);
+  send(state, { action: "resolve-insurance", traveler: 1, how: "external" });
+  send(state, { action: "resolve-insurance", traveler: 0, how: "waived" });
+  assert.deepEqual(state.wallet, before); // a declaration or a waiver moves no money
+  assert.deepEqual(statuses(), ["waived", "external", "none", "none"]);
+  const fill = { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), action: "fill-insurance", travelers: [2, 3], premiumTwdMinor: 155_400 };
+  rejects(state, { ...fill, premiumTwdMinor: 100 }); // not the server's price
+  rejects(state, { ...fill, travelers: [0, 2, 3], premiumTwdMinor: 233_100 }); // not the server's list of people
+  rejects({ ...state, wallet: { ...state.wallet, twdMinor: 600_000 } }, fill); // would need the reserve
+  apply(state, fill, M);
+  assert.equal(state.wallet.twdMinor, before.twdMinor - 155_400); // 2 people × NT$777 for 5 days
+  assert.equal(state.mission!.spentTwdMinor, 1_280_000 + 155_400);
+  assert.deepEqual(statuses(), ["waived", "external", "hnic", "hnic"]);
+  assert.equal(financialPassport(state).tasks[2].status, "completed");
+  rejects(state, { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), action: "resolve-insurance", traveler: 2, how: "waived" });
+  assert.equal(premiumTwdMinor(7), 108_800);
+});
+
 test("sessions are isolated and failed commands never partially apply", () => {
-  const a = openSession(), b = openSession();
+  const a = openSession(undefined, M), b = openSession(undefined, M);
   assert.notEqual(a.id, b.id);
-  applyCommand(a.id, { runId: a.state.runId, version: 1, idempotencyKey: randomUUID(), action: "receive-transaction" });
-  assert.equal(openSession(a.id).state.intent, "pending");
-  assert.equal(openSession(b.id).state.intent, "idle");
-  assert.throws(() => applyCommand(b.id, { runId: a.state.runId, version: 1, idempotencyKey: randomUUID(), action: "receive-transaction" }), BankingError);
-  assert.throws(() => applyCommand("missing", {}), (error: unknown) => error instanceof BankingError && error.status === 401);
+  applyCommand(a.id, { runId: a.state.runId, version: 1, idempotencyKey: randomUUID(), action: "receive-transaction" }, M);
+  assert.equal(openSession(a.id, M).state.intent, "pending");
+  assert.equal(openSession(b.id, M).state.intent, "idle");
+  assert.throws(() => applyCommand(b.id, { runId: a.state.runId, version: 1, idempotencyKey: randomUUID(), action: "receive-transaction" }, M), BankingError);
+  assert.throws(() => applyCommand("missing", {}, M), (error: unknown) => error instanceof BankingError && error.status === 401);
+});
+
+test("a rate change or an expired quote re-prices the pending task and voids what was confirmed before", () => {
+  const state = missionState();
+  const stale = { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), action: "authorize", quoteId: "A", amountJpy: 18_500 };
+  const { version, task } = structuredClone(state);
+  syncMarket(state, { ...M, asOf: "2026-12-05" }); // same rates: nothing to re-price
+  assert.equal(state.version, version);
+  assert.equal(state.task!.id, task!.id);
+  syncMarket(state, { ...M, spotSellE5: 20_710, cashSellE5: 20_860 });
+  assert.equal(state.version, version + 1);
+  assert.notEqual(state.task!.id, task!.id);
+  assert.deepEqual(state.task!.quotes.map(quote => [quote.rateE5, quote.totalTwdMinor]), [[20_710, 386_135], [20_860, 385_910]]);
+  assert.equal(state.task!.recommendedQuoteId, "B");
+  assert.throws(() => apply(structuredClone(state), stale, state.market), BankingError);
+  // A command sent while the rate moves is refused by the same check, before any money moves.
+  const fresh = missionState();
+  const command = { runId: fresh.runId, version: fresh.version, idempotencyKey: randomUUID(), action: "authorize", quoteId: "A", amountJpy: 18_500 };
+  assert.throws(() => apply(structuredClone(fresh), command, { ...M, spotSellE5: 21_000 }), BankingError);
+  fresh.task!.expiresAt = new Date(0).toISOString();
+  syncMarket(fresh, M);
+  assert.equal(fresh.task!.status, "awaiting_authorization");
+  assert.ok(Date.parse(fresh.task!.expiresAt) > Date.now());
+  assert.deepEqual(fresh.wallet, createState().wallet);
+});
+
+test("daily allowance spreads what is left over the days still ahead", () => {
+  const state = missionState(); // 2026-12-09 → 2026-12-13, budget NT$30,000, ticket NT$12,800, reserve NT$5,000
+  const allowance = (today: string) => dailyAllowance(state.mission!, state.wallet, M.spotSellE5, today);
+  assert.deepEqual(allowance("2026-12-01"), { daysLeft: 5, leftTwdMinor: 1_220_000, perDayTwdMinor: 244_000 });
+  assert.equal(allowance("2026-12-12").daysLeft, 2);
+  assert.equal(allowance("2026-12-20").daysLeft, 1);
+});
+
+test("estimates come from the published statistics", () => {
+  assert.deepEqual([DEFAULT_NIGHTS, DAILY_SPEND_JPY, DAILY_CASH_JPY], [6, 27_500, 4_100]);
+  assert.deepEqual(COMFORT_BANDS, { typicalFromJpy: 17_300, comfortableFromJpy: 37_700, scaleJpy: 55_000 });
+});
+
+test("budget comfort: per person per day after ticket and reserve, placed against the survey average", () => {
+  const comfort = (budgetTwd: number, days = 7, people = 1) => budgetComfort(budgetTwd * 100, 1_780_000, days, people, M.spotSellE5);
+  assert.deepEqual([comfort(30_000).level, comfort(58_000).level, comfort(100_000).level], ["lean", "typical", "comfortable"]);
+  assert.deepEqual([comfort(58_000).dailyJpy, comfort(58_000).percent], [26_104, 95]);
+  assert.equal(comfort(58_000, 7, 2).dailyJpy, 13_052); // same money for two people is half as much each
+  assert.equal(comfort(17_800).dailyJpy, 0);
+  // At exactly the average, the split reproduces the survey: ¥10,300 a night, ¥5,900 a day on food.
+  const average = budgetComfort(1_780_000 + 27_500 * 7 * 22, 1_780_000, 7, 1, M.spotSellE5);
+  assert.deepEqual([average.percent, average.lodgingPerNightJpy, average.foodPerDayJpy, average.shoppingPerDayJpy], [100, 10_300, 5_900, 9_100]);
+});
+
+// Abbreviated copies of the real files, fetched on 2026-12-04.
+const BOARD = "\uFEFF幣別,匯率,現金,即期,遠期10天,遠期30天,匯率,現金,即期,遠期10天,遠期30天\r\nUSD,本行買入,32.57500,32.92500,32.90500,32.83600,本行賣出,33.24500,33.02500,33.00900,32.94000\r\nJPY,本行買入,0.19580,0.20310,0.20310,0.20300,本行賣出,0.20860,0.20710,0.20720,0.20730\r\n";
+const REFERENCE = "\uFEFF日期,美元_新台幣(匯率),人民幣_新台幣(匯率),歐元_美元(匯率),美元_日幣(匯率)\n20261202,32.991,4.953236,1.08545,160.94\n20261203,32.946,4.944931,1.08155,160.95\n";
+
+test("rate sources: live board first, daily reference second, never a guess", async () => {
+  assert.deepEqual({ ...parseBoard(BOARD), asOf: "" }, { spotSellE5: 20_710, cashSellE5: 20_860, source: "bot", asOf: "" });
+  assert.deepEqual(parseReference(REFERENCE), { spotSellE5: 20_670, cashSellE5: 20_820, source: "taifex", asOf: "2026-12-03" });
+  assert.throws(() => parseBoard("<!DOCTYPE html><title>Challenge Validation</title>"));
+  assert.throws(() => parseBoard("JPY,本行買入,0,0,本行賣出,-,-"));
+  const pages: Record<string, string> = { "/board": BOARD, "/blocked": "<html>Challenge Validation</html>", "/reference": REFERENCE };
+  const server = createServer((request, response) => pages[request.url!] ? response.end(pages[request.url!]) : response.writeHead(503).end()).listen(0);
+  const url = (path: string) => `http://localhost:${(server.address() as { port: number }).port}${path}`;
+  try {
+    assert.equal((await fetchMarket(url("/board"), url("/reference")))!.source, "bot");
+    assert.equal((await fetchMarket(url("/blocked"), url("/reference")))!.source, "taifex");
+    assert.equal(await fetchMarket(url("/down"), url("/down")), null);
+  } finally { server.close(); }
 });
