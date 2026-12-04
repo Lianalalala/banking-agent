@@ -27,7 +27,7 @@ const subscribeSidebar = (notify: () => void) => {
 };
 const readSidebar = () => { try { return localStorage.getItem(SIDEBAR_KEY) === "collapsed"; } catch { return false; } };
 
-const Brand = () => <Link href="/home" className="brand" aria-label="TravelFlow AI 首頁"><span className="brand-mark"><Send size={24} strokeWidth={2.2} /></span>
+const Brand = () => <Link href="/" className="brand" aria-label="TravelFlow AI · 回到封面" title="回到封面"><span className="brand-mark"><Send size={24} strokeWidth={2.2} /></span>
   <span>TravelFlow<span className="brand-ai">AI</span><small>EVENT-DRIVEN TRAVEL BANKING</small></span></Link>;
 
 // Each page opens with one of the illustrations in public/art (original vector drawings, see scripts/art.py).
@@ -38,7 +38,7 @@ export function PageHeading({ eyebrow, title, art }: { eyebrow: string; title: s
 
 export function NeedsMission() {
   return <div className="mission-declined" role="status"><ShieldCheck size={21} /><div><strong>尚未建立旅程。</strong>
-    <p>先到<Link href="/home" className="text-link">首頁</Link>刷一筆機票，建立旅行計畫。</p></div></div>;
+    <p>先到<Link href="/home" className="text-link">首頁</Link>確認旅程，建立旅行計畫。</p></div></div>;
 }
 
 export const rateNote = (market: Market) => ({
@@ -89,8 +89,10 @@ function Shell({ children, logo }: { children: React.ReactNode; logo: string | n
     <main id="main-content" className="main-content">
       {error && <div className="error-banner" role="alert"><LifeBuoy size={20} /><span>{error}</span></div>}
       {state && <RateBar market={state.market} />}
-      {state ? children : <div className="loading-panel" role="status"><LoaderCircle className="spin" size={25} /><span>正在準備你的旅程…</span></div>}
-      <footer className="page-footer"><span>Travel well. Spend mindfully.</span><span><ShieldCheck size={14} />模擬資料・非真實金融交易</span></footer>
+      {/* The page is always rendered (each page shows nothing until the session has loaded), so Next.js can check every route. */}
+      {!state && <div className="loading-panel" role="status"><LoaderCircle className="spin" size={25} /><span>正在準備你的旅程…</span></div>}
+      {children}
+      <footer className="page-footer"><span><ShieldCheck size={14} />模擬資料・非真實金融交易</span></footer>
     </main>
   </div>;
 }

@@ -17,9 +17,7 @@ const send = (state: DemoState, action: Action) =>
   apply(state, { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), ...action }, M);
 const profile = { country: "JP" as const, destination: "東京，日本", departureDate: "2026-12-09", returnDate: "2026-12-13", travelers: ["旅客 1"], budgetTwdMinor: 3_000_000 };
 function missionState(overrides = {}) {
-  const state = createState();
-  send(state, { action: "receive-transaction" });
-  return send(state, { action: "create-mission", profile: { ...profile, ...overrides } });
+  return send(createState(), { action: "create-mission", profile: { ...profile, ...overrides } });
 }
 const authorizeA = (state: DemoState) => send(state, { action: "authorize", quoteId: "A", amountJpy: state.task!.gapJpy });
 // A rejected command must leave the state exactly as it was.
@@ -50,15 +48,31 @@ test("integer money math: half-up cents, the two exchange routes, card fee and r
   assert.equal(paymentCost(4_800, "cash", 22_000).chargedTwdMinor, 105_600);
 });
 
-test("a transaction notification never debits, and declining blocks every financial operation", () => {
+test("the demo opens on the detected ticket without debiting; nothing financial runs before the trip is confirmed, and only once", () => {
   const state = createState();
-  rejects(state, { runId: state.runId, version: 1, idempotencyKey: randomUUID(), action: "create-mission", profile });
-  send(state, { action: "receive-transaction" });
-  assert.equal(state.intent, "pending");
-  assert.deepEqual(state.wallet, createState().wallet);
-  send(state, { action: "decline-intent" });
+  assert.deepEqual([state.ticket.merchant, state.ticket.amountMinor, state.mission], ["Japan Airlines", 1_280_000, null]);
+  assert.deepEqual(state.wallet, { twdMinor: 1_956_000, jpy: 2_000, jpyAccount: 0, reserveTwdMinor: 500_000 });
   for (const action of [{ action: "authorize", quoteId: "A", amountJpy: 10_000 }, { action: "purchase", title: "x", amountJpy: 100, method: "cash", cashNeedId: null }])
     rejects(state, { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), ...action });
+  send(state, { action: "create-mission", profile });
+  rejects(state, { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), action: "create-mission", profile });
+  assert.equal(send(state, { action: "reset" }).mission, null);
+});
+
+test("sample card records can be removed one by one or all at once, and never touch balances or the trip", () => {
+  const state = missionState();
+  const samples = () => state.transactions.filter(item => item.kind === "sample");
+  const before = structuredClone([state.wallet, state.mission]);
+  assert.equal(samples().length, 3);
+  assert.ok(insuranceAwareness(state).cardTicket); // samples are not mistaken for the ticket
+  send(state, { action: "remove-sample", id: samples()[0].id });
+  assert.equal(samples().length, 2);
+  rejects(state, { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), action: "remove-sample", id: state.transactions.find(item => item.kind === "expense")!.id });
+  send(state, { action: "remove-sample", id: null });
+  assert.equal(samples().length, 0);
+  assert.equal(state.transactions.length, 1); // the ticket stays
+  assert.deepEqual([state.wallet, state.mission], before);
+  rejects(state, { runId: state.runId, version: state.version, idempotencyKey: randomUUID(), action: "remove-sample", id: null });
 });
 
 test("mission counts the ticket once and prepares quotes without moving money", () => {
@@ -69,9 +83,9 @@ test("mission counts the ticket once and prepares quotes without moving money", 
   assert.equal(state.task!.gapJpy, DAILY_CASH_JPY * 5 - 2_000); // 5 days, one traveller, ¥2,000 already in hand
   assert.deepEqual(state.task!.quotes.map(quote => quote.totalTwdMinor), [417_000, 416_250]);
   assert.equal(state.task!.recommendedQuoteId, "B");
-  const pending = send(createState(), { action: "receive-transaction" }); // budget must cover ticket + reserve
-  rejects(pending, { runId: pending.runId, version: 2, idempotencyKey: randomUUID(), action: "create-mission", profile: { ...profile, budgetTwdMinor: 1_779_900 } }, 400);
-  rejects(pending, { runId: pending.runId, version: 2, idempotencyKey: randomUUID(), action: "create-mission", profile: { ...profile, returnDate: "2026-12-08" } }, 400);
+  const pending = createState(); // budget must cover ticket + reserve
+  rejects(pending, { runId: pending.runId, version: 1, idempotencyKey: randomUUID(), action: "create-mission", profile: { ...profile, budgetTwdMinor: 1_779_900 } }, 400);
+  rejects(pending, { runId: pending.runId, version: 1, idempotencyKey: randomUUID(), action: "create-mission", profile: { ...profile, returnDate: "2026-12-08" } }, 400);
 });
 
 test("authorizing A funds the FX account once; the exchange is not an expense and the reserve is untouched", () => {
@@ -198,10 +212,10 @@ test("insurance awareness reads the Wallet: card cover for the cardholder's fami
 test("sessions are isolated and failed commands never partially apply", () => {
   const a = openSession(undefined, M), b = openSession(undefined, M);
   assert.notEqual(a.id, b.id);
-  applyCommand(a.id, { runId: a.state.runId, version: 1, idempotencyKey: randomUUID(), action: "receive-transaction" }, M);
-  assert.equal(openSession(a.id, M).state.intent, "pending");
-  assert.equal(openSession(b.id, M).state.intent, "idle");
-  assert.throws(() => applyCommand(b.id, { runId: a.state.runId, version: 1, idempotencyKey: randomUUID(), action: "receive-transaction" }, M), BankingError);
+  applyCommand(a.id, { runId: a.state.runId, version: 1, idempotencyKey: randomUUID(), action: "remove-sample", id: null }, M);
+  assert.equal(openSession(a.id, M).state.transactions.length, 0);
+  assert.equal(openSession(b.id, M).state.transactions.length, 3);
+  assert.throws(() => applyCommand(b.id, { runId: a.state.runId, version: 1, idempotencyKey: randomUUID(), action: "remove-sample", id: null }, M), BankingError);
   assert.throws(() => applyCommand("missing", {}, M), (error: unknown) => error instanceof BankingError && error.status === 401);
 });
 

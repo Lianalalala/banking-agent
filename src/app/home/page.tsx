@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowLeftRight, ArrowRight, BellRing, Check, CreditCard, PiggyBank, Plane, ShieldCheck } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, BellRing, Check, CreditCard, PiggyBank, ShieldCheck } from "lucide-react";
 import { BudgetGauge } from "@/components/budget-gauge";
 import { useDemo } from "@/components/demo";
 import { PageHeading } from "@/components/shell";
@@ -53,8 +53,7 @@ function MissionForm({ state }: { state: DemoState }) {
     </div>
     {budgetTwdMinor !== null && budgetTwdMinor >= fixedTwdMinor && days >= 1 && days <= 30 && travelers.length > 0 &&
       <BudgetGauge budgetTwdMinor={budgetTwdMinor} fixedTwdMinor={fixedTwdMinor} days={days} people={travelers.length} rateE5={state.market.spotSellE5} />}
-    <div className="mission-actions"><button className="button primary" disabled={busy} type="submit">建立旅行計畫 <ArrowRight size={16} /></button>
-      <button className="button secondary" disabled={busy} type="button" onClick={() => void act({ action: "decline-intent" })}>不是旅行</button></div>
+    <div className="mission-actions"><button className="button primary" disabled={busy} type="submit">建立旅行計畫 <ArrowRight size={16} /></button></div>
   </form>;
 }
 
@@ -87,7 +86,7 @@ function Overview({ state, m }: { state: DemoState; m: Mission }) {
 }
 
 export default function HomePage() {
-  const { state, busy, act } = useDemo();
+  const { state } = useDemo();
   if (!state) return null;
   const { ticket, mission } = state;
   const daysAway = mission && Math.round((Date.parse(mission.departureDate) - Date.parse(today())) / 86_400_000);
@@ -99,12 +98,9 @@ export default function HomePage() {
       <li key={label} className={index < step ? "done" : index === step ? "current" : ""} aria-current={index === step ? "step" : undefined}>
         <span>{index < step ? <Check size={13} /> : index + 1}</span>{label}</li>)}</ol>
     {!mission && <div className="transaction-entry"><span className="transaction-entry-icon"><BellRing size={23} /></span>
-      <div><h2>{ticket ? `偵測到機票消費 · ${ticket.merchant} NT$${twd(ticket.amountMinor)}` : "用華南卡買機票的那一刻，旅行的金融計畫就準備好。"}</h2>
-        {ticket && <p>華南信用卡 · 已完成，不會再扣款</p>}</div>
-      {!ticket && <button className="button primary" disabled={busy} onClick={() => void act({ action: "receive-transaction" })}><Plane size={17} />模擬刷卡買機票</button>}
+      <div><h2>偵測到機票消費 · {ticket.merchant} NT${twd(ticket.amountMinor)}</h2><p>華南信用卡 · 已完成，不會再扣款</p></div>
     </div>}
-    {state.intent === "pending" && <MissionForm state={state} />}
-    {state.intent === "declined" && <div className="mission-declined" role="status"><ShieldCheck size={22} /><div><strong>好的，這次不建立旅行計畫。</strong><p>沒有執行任何換匯、支付或設定。</p></div></div>}
+    {!mission && <MissionForm state={state} />}
     {mission && <Overview state={state} m={mission} />}
   </div>;
 }

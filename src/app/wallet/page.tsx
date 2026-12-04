@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowDownLeft, ArrowLeftRight, CircleCheck, CreditCard, LockKeyhole, ShieldCheck, ShoppingBag } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, CircleCheck, CreditCard, LockKeyhole, ShieldCheck, ShoppingBag, Trash2 } from "lucide-react";
 import { useDemo } from "@/components/demo";
 import { Receipt } from "@/components/receipt";
 import { PageHeading } from "@/components/shell";
@@ -20,17 +20,20 @@ function describe(t: Transaction) {
       detail: `支出 NT$${twd(t.spentTwdMinor)}${t.estimatedRewardTwdMinor ? ` · 預估回饋 ${twd(t.estimatedRewardTwdMinor)} 未入帳` : ""}` };
     case "expense": return { icon: <ArrowDownLeft size={19} />, title: t.title, note: t.onCard ? "華南信用卡" : "已入帳",
       amount: `NT$${twd(t.spentTwdMinor)}`, detail: "已計入旅遊支出" };
+    case "sample": return { icon: <CreditCard size={19} />, title: t.title, note: "華南信用卡 · 範例，不計入旅程",
+      amount: `NT$${twd(t.amountTwdMinor)}`, detail: "一般消費" };
     case "insurance": return { icon: <ShieldCheck size={19} />, title: t.title, note: t.source === "hnic" ? "模擬投保" : "使用者聲明，未驗證",
       amount: t.spentTwdMinor ? `−NT$${twd(t.spentTwdMinor)}` : "—", detail: t.spentTwdMinor ? "已計入旅遊支出" : "未在此付款" };
   }
 }
 
 export default function WalletPage() {
-  const { state } = useDemo();
+  const { state, busy, act } = useDemo();
   if (!state) return null;
   const { wallet, mission } = state;
   const budget = budgetSummary(mission ?? { budgetTwdMinor: null, spentTwdMinor: 0 }, wallet, state.market.spotSellE5);
   const receipt = state.transactions.findLast(item => item.kind === "exchange");
+  const samples = state.transactions.filter(item => item.kind === "sample").length;
   return <>
     <PageHeading art="skyline" eyebrow="EVERY CURRENCY. ONE CLEAR PICTURE." title="錢包" />
     <div className="wallet-grid">
@@ -43,15 +46,18 @@ export default function WalletPage() {
         <div className="currency-footer"><span>JPY · 現金</span><span>{!mission ? "" : cashGap(mission, wallet) ? `還差 ¥${yen(cashGap(mission, wallet))}` : <><CircleCheck size={14} />夠用</>}</span></div>
       </div>
     </div>
-    <section className="fx-account-strip" aria-label="日圓外幣帳戶"><div><h2>日圓外幣帳戶</h2><p>不是現金；要用現金到 Autopilot 領出。</p></div><strong>¥{yen(wallet.jpyAccount)} <small>JPY</small></strong></section>
+    <section className="fx-account-strip" aria-label="日圓外幣帳戶"><div><h2>日圓外幣帳戶</h2><p>不是現金；要用現金到「換匯」領出。</p></div><strong>¥{yen(wallet.jpyAccount)} <small>JPY</small></strong></section>
     <div className="reserve-strip"><span className="round-icon"><LockKeyhole size={20} /></span><div><strong>緊急預備金</strong><p>換匯與消費都不會動用。</p></div><strong className="reserve-amount">NT${twd(wallet.reserveTwdMinor)}</strong></div>
     <div className="wallet-detail-grid">
       <section className="panel transactions-panel">
-        <div className="panel-top"><span className="section-label">交易紀錄</span><span className="muted-label">{state.transactions.length} 筆紀錄</span></div>
+        <div className="panel-top"><span className="section-label">交易紀錄</span>{samples ? <button className="text-link" disabled={busy} onClick={() => void act({ action: "remove-sample", id: null })}>清除 {samples} 筆範例</button>
+          : <span className="muted-label">{state.transactions.length} 筆紀錄</span>}</div>
         <div className="transaction-list">{state.transactions.toReversed().map(transaction => { const row = describe(transaction); return <div className="transaction-row" key={transaction.id}>
           <span className={`transaction-icon ${transaction.kind === "exchange" ? "exchange" : ""}`}>{row.icon}</span>
           <div className="transaction-description"><strong>{row.title}</strong><span>{localTime(transaction.at)} · {row.note}</span></div>
           <div className="transaction-amount"><strong>{row.amount}</strong><span>{row.detail}</span></div>
+          {transaction.kind === "sample" && <button className="row-delete" disabled={busy} aria-label={`刪除範例紀錄 ${row.title}`} title="刪除這筆範例"
+            onClick={() => void act({ action: "remove-sample", id: transaction.id })}><Trash2 size={17} /></button>}
         </div>; })}</div>
         {!state.transactions.length && <p className="panel-footnote">還沒有交易。</p>}
       </section>

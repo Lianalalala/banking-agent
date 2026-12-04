@@ -16,7 +16,8 @@ const profileSchema = z.object({
 }).refine(p => missionDays(p) >= 1 && missionDays(p) <= 30, "旅程需為 1–30 天");
 
 export const commandSchema = z.discriminatedUnion("action", [
-  base.extend({ action: z.enum(["reset", "receive-transaction", "decline-intent", "reject"]) }),
+  base.extend({ action: z.enum(["reset", "reject"]) }),
+  base.extend({ action: z.literal("remove-sample"), id: z.string().max(80).nullable() }), // null removes every sample record
   base.extend({ action: z.literal("create-mission"), profile: profileSchema }),
   // Who travels and whose ticket went on the card decides who the card's complimentary insurance covers.
   base.extend({ action: z.literal("confirm-travelers"), cardTier, travelers: z.array(z.object({ relation, ticketOnCard: z.boolean() })).min(1).max(8) }),
@@ -93,6 +94,8 @@ export type Receipt = Omit<Quote, "id"> & { kind: "exchange"; id: string; quoteI
 export type Transaction = Receipt
   // onCard marks a purchase seen on the bank's credit card. Today it is simulated; a card feed would supply the same records.
   | { kind: "expense"; id: string; title: string; spentTwdMinor: number; onCard: boolean; at: string }
+  // Everyday card records shown as examples of what a card feed would bring in. They belong to no trip and move no money here.
+  | { kind: "sample"; id: string; title: string; amountTwdMinor: number; at: string }
   | { kind: "insurance"; id: string; title: string; source: "hnic" | "external"; travelers: number[]; spentTwdMinor: number; at: string }
   | { kind: "cash-transfer"; id: string; title: string; amountJpy: number; feeTwdMinor: number; at: string }
   | { kind: "purchase"; id: string; title: string; amountJpy: number; method: PaymentMethod; planned: boolean;
@@ -102,8 +105,7 @@ export interface DemoState {
   runId: string;
   version: number;
   market: Market;
-  ticket: { id: string; merchant: string; amountMinor: number; hint: string } | null;
-  intent: "idle" | "pending" | "declined" | "confirmed";
+  ticket: { id: string; merchant: string; amountMinor: number; hint: string };
   mission: Mission | null;
   wallet: Wallet;
   task: Task | null;

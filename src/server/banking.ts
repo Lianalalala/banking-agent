@@ -10,9 +10,16 @@ export class BankingError extends Error {
   constructor(message: string, status = 409) { super(message); this.status = status; }
 }
 
+const SAMPLES = [["全聯福利中心", 64_200, 5], ["台灣高鐵 · 台北－左營", 149_000, 3], ["Uber Eats", 31_800, 2]] as const;
+
+// The demo opens at the moment the card feed has just shown a flight ticket: the trip plan is offered straight away.
 export function createState(market: Market): DemoState {
-  return { runId: randomUUID(), version: 1, market, ticket: null, intent: "idle", mission: null, task: null, transactions: [], operations: [],
-    // Opening balances already reflect the paid flight ticket.
+  const { reason } = assessTravelIntent({ category: "Airline", completed: true });
+  return { runId: randomUUID(), version: 1, market, mission: null, task: null, operations: [],
+    ticket: { id: `SIM-EVENT-${randomUUID()}`, merchant: "Japan Airlines", amountMinor: TERMS.ticketTwdMinor, hint: reason },
+    transactions: SAMPLES.map(([title, amountTwdMinor, daysAgo]) => (
+      { kind: "sample" as const, id: `SAMPLE-${randomUUID()}`, title, amountTwdMinor, at: new Date(Date.now() - daysAgo * 86_400_000).toISOString() })),
+    // Opening balances already reflect the paid flight ticket and the sample records.
     wallet: { twdMinor: 1_956_000, jpy: 2_000, jpyAccount: 0, reserveTwdMinor: 500_000 } };
 }
 
@@ -79,20 +86,14 @@ export function apply(state: DemoState, input: unknown, market: Market): DemoSta
   };
 
   switch (c.action) {
-    case "receive-transaction": {
-      if (state.ticket) throw new BankingError("此筆交易已收到。重新展示請重置 Demo。");
-      // A notification about an already posted transaction. Never debit again.
-      const { possibleTravel, reason } = assessTravelIntent({ category: "Airline", completed: true });
-      state.ticket = { id: `SIM-EVENT-${randomUUID()}`, merchant: "Japan Airlines", amountMinor: TERMS.ticketTwdMinor, hint: reason };
-      state.intent = possibleTravel ? "pending" : "idle";
+    case "remove-sample": {
+      const kept = state.transactions.filter(t => t.kind !== "sample" || (c.id !== null && t.id !== c.id));
+      if (kept.length === state.transactions.length) throw new BankingError("找不到這筆範例紀錄。");
+      state.transactions = kept;
       break;
     }
-    case "decline-intent":
-      if (state.intent !== "pending") throw new BankingError("此交易不在等待旅遊意圖確認狀態。");
-      state.intent = "declined";
-      break;
     case "create-mission": {
-      if (state.intent !== "pending" || !state.ticket) throw new BankingError("請先收到交易通知並確認這是你的旅程。");
+      if (state.mission) throw new BankingError("旅程已建立；要重新開始請重置 Demo。");
       const p = c.profile;
       if (p.budgetTwdMinor !== null && p.budgetTwdMinor < state.ticket.amountMinor + wallet.reserveTwdMinor)
         throw new BankingError("總預算須包含已完成的機票與緊急預備金。", 400);
@@ -103,7 +104,6 @@ export function apply(state: DemoState, input: unknown, market: Market): DemoSta
         // The cardholder is assumed to be the first traveller; everyone else is confirmed by the user.
         protection: { confirmedAt: null, cardTier: "standard", travelers: p.travelers.map((_, i) => ({ relation: i ? "other" : "self", ticketOnCard: !i, waived: false })) },
         security: { overseasEnabled: false, limitTwdMinor: 3_000_000 } };
-      state.intent = "confirmed";
       // The ticket is assigned to mission spend once; it is not debited again.
       state.transactions.push({ kind: "expense", id: state.ticket.id, title: "Japan Airlines · 機票", spentTwdMinor: state.ticket.amountMinor, onCard: true, at });
       plan(state, "已確認旅程：依天數與旅客數估算日圓需求");
